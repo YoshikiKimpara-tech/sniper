@@ -13,14 +13,18 @@ use windows_numerics::{Matrix3x2, Vector2};
 use crate::image::Image;
 
 thread_local! {
-    static FACTORIES: std::cell::RefCell<Option<Factories>> = const { std::cell::RefCell::new(None) };
+    // `ManuallyDrop`: the factories must never be released by the thread-local destructor at process
+    // exit, when COM and the graphics DLLs may already be torn down (crashes with STATUS_INVALID_PARAMETER
+    // on recent toolchains). They are released explicitly by `release_factories`; anything left at exit
+    // is reclaimed by the OS.
+    static FACTORIES: std::cell::RefCell<Option<std::mem::ManuallyDrop<Factories>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Run `f` with the factories, creating them on first use after start-up or after `release_factories`.
 fn with_factories<T>(f: impl FnOnce(&Factories) -> T) -> T {
     FACTORIES.with(|cell| {
         let mut slot = cell.borrow_mut();
-        let fac = slot.get_or_insert_with(|| Factories::new().expect("graphics factories"));
+        let fac = slot.get_or_insert_with(|| std::mem::ManuallyDrop::new(Factories::new().expect("graphics factories")));
         f(fac)
     })
 }
@@ -28,7 +32,11 @@ fn with_factories<T>(f: impl FnOnce(&Factories) -> T) -> T {
 /// Drop the Direct2D / DirectWrite / WIC factories so the graphics stack can free its memory
 /// while the app idles in the tray. They are recreated transparently on the next use.
 pub fn release_factories() {
-    FACTORIES.with(|cell| cell.borrow_mut().take());
+    FACTORIES.with(|cell| {
+        if let Some(mut fac) = cell.borrow_mut().take() {
+            unsafe { std::mem::ManuallyDrop::drop(&mut fac) }
+        }
+    });
     unsafe {
         // Let COM unload the in-process servers (WIC and friends) that no longer have objects alive.
         CoFreeUnusedLibraries();
