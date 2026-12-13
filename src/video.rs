@@ -146,7 +146,7 @@ pub fn read_frame(path: &str, at: Duration) -> Result<Image> {
                 }
             }
             buffer.Unlock()?;
-            for px in img.bgra.chunks_exact_mut(4) {
+            for px in img.bgra.as_chunks_mut::<4>().0 {
                 px[3] = 255;
             }
             let _ = MFShutdown();

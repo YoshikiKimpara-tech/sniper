@@ -245,7 +245,7 @@ mod tests {
     #[test]
     fn crop_and_pixelate() {
         let mut img = Image::new(4, 4);
-        for (i, px) in img.bgra.chunks_exact_mut(4).enumerate() {
+        for (i, px) in img.bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             px[0] = i as u8;
             px[3] = 255;
         }

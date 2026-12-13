@@ -50,7 +50,7 @@ pub fn capture_rect(x: i32, y: i32, w: u32, h: u32) -> Result<Image> {
             if blit.is_ok() && !bits.is_null() {
                 let src = std::slice::from_raw_parts(bits as *const u8, img.bgra.len());
                 img.bgra.copy_from_slice(src);
-                for px in img.bgra.chunks_exact_mut(4) {
+                for px in img.bgra.as_chunks_mut::<4>().0 {
                     px[3] = 255;
                 }
             }

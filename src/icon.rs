@@ -80,7 +80,7 @@ pub fn write_ico(path: &str, preview_dir: Option<&str>) -> Result<()> {
 }
 
 fn unpremultiply(img: &mut Image) {
-    for px in img.bgra.chunks_exact_mut(4) {
+    for px in img.bgra.as_chunks_mut::<4>().0 {
         let a = px[3] as u32;
         if a > 0 && a < 255 {
             for c in &mut px[..3] {

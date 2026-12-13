@@ -134,7 +134,7 @@ pub fn create_wic_target(w: u32, h: u32) -> Result<(IWICBitmap, ID2D1RenderTarge
 /// Read back the pixels of a WIC bitmap as BGRA with alpha forced opaque.
 pub fn wic_bitmap_to_image(bmp: &IWICBitmap, w: u32, h: u32) -> Result<Image> {
     let mut img = wic_bitmap_pixels(bmp, w, h)?;
-    for px in img.bgra.chunks_exact_mut(4) {
+    for px in img.bgra.as_chunks_mut::<4>().0 {
         px[3] = 255;
     }
     Ok(img)
