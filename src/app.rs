@@ -1,5 +1,5 @@
-//! Hidden main window: tray icon, global hotkey, delayed capture orchestration
-//! and the capture history shared with the editor.
+//! Hidden main window: tray icon, global hotkeys, the launcher window, delayed capture
+//! orchestration, screen recording and the capture history shared with the editor.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -19,13 +19,32 @@ use crate::countdown::{WM_APP_COUNTDOWN_SET, show_countdown};
 use crate::dialog;
 use crate::doc::Document;
 use crate::editor::{EditorPrefs, create_editor};
+use crate::launcher::{self, WM_APP_LAUNCHER_STATE};
 use crate::overlay::{OverlayMode, show_overlay};
 use crate::record::{RecordOptions, Recorder, WM_APP_RECORD_DONE, WM_APP_RECORD_STOP};
 use crate::render::flatten;
 use crate::settings::{Hotkey, Settings, parse_hotkey};
 use crate::win::*;
 
-pub const MAIN_CLASS: &str = "SniperMain";
+/// Debug aid (`--instance NAME`): run beside another copy with its own window class and mutex and
+/// without global hotkeys, so UI tests do not disturb the user's tray instance.
+static INSTANCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+pub fn set_instance(name: &str) {
+    let _ = INSTANCE.set(name.to_string());
+}
+
+pub fn instance() -> Option<&'static str> {
+    INSTANCE.get().map(String::as_str)
+}
+
+/// Class name of the hidden main window (suffixed for a named instance).
+pub fn main_class() -> String {
+    match instance() {
+        Some(n) => format!("SniperMain.{n}"),
+        None => "SniperMain".into(),
+    }
+}
 
 /// wparam = delay in seconds.
 pub const WM_APP_CAPTURE: u32 = WM_APP + 1;
@@ -39,6 +58,10 @@ const WM_APP_TRAY: u32 = WM_APP + 5;
 pub const WM_APP_EDITOR_CLOSED: u32 = WM_APP + 6;
 /// lparam = `Box<RECT>` (screen pixels) chosen in the overlay for a recording.
 pub const WM_APP_RECORD_REGION: u32 = WM_APP + 7;
+/// Show (and raise) the launcher window; posted by a second instance started without arguments.
+pub const WM_APP_SHOW_LAUNCHER: u32 = WM_APP + 8;
+/// The launcher hid itself (close button / Esc).
+pub const WM_APP_LAUNCHER_HIDDEN: u32 = WM_APP + 9;
 
 const TIMER_COUNTDOWN: usize = 1;
 const TIMER_CAPTURE: usize = 2;
@@ -50,10 +73,11 @@ const TRAY_ID: u32 = 1;
 const CMD_CAPTURE_NOW: usize = 1001;
 const CMD_CAPTURE_3: usize = 1002;
 const CMD_CAPTURE_5: usize = 1003;
-const CMD_RECORD: usize = 1004;
-const CMD_RECORD_STOP: usize = 1005;
-const CMD_OPEN_EDITOR: usize = 1010;
-const CMD_SETTINGS: usize = 1011;
+pub const CMD_RECORD: usize = 1004;
+pub const CMD_RECORD_STOP: usize = 1005;
+const CMD_SHOW_WINDOW: usize = 1006;
+pub const CMD_OPEN_EDITOR: usize = 1010;
+pub const CMD_SETTINGS: usize = 1011;
 const CMD_EXIT: usize = 1099;
 const CMD_HISTORY_BASE: usize = 1100;
 
@@ -88,6 +112,8 @@ pub struct App {
     recorder: Option<Recorder>,
     pending_record: Option<RECT>,
     editor_was_visible: bool,
+    launcher: Option<HWND>,
+    launcher_was_visible: bool,
     deferred: Vec<Deferred>,
 }
 
@@ -106,9 +132,11 @@ pub fn app_icon_small() -> HICON {
     APP_ICON_SMALL.with(|i| *i)
 }
 
-/// Run the application. `startup_delay` triggers a capture right after start.
-pub fn run(startup_delay: Option<u32>) -> Result<i32> {
+/// Run the application. `startup_delay` triggers a capture right after start; otherwise the
+/// launcher window is shown unless `tray_only` (or the `show_window` setting) says not to.
+pub fn run(startup_delay: Option<u32>, tray_only: bool) -> Result<i32> {
     let settings = Settings::load();
+    let show_window = settings.show_window && !tray_only && startup_delay.is_none();
     let hotkey = parse_hotkey(&settings.hotkey);
     let record_hotkey = parse_hotkey(&settings.record_hotkey);
     let app = App {
@@ -122,13 +150,19 @@ pub fn run(startup_delay: Option<u32>) -> Result<i32> {
         recorder: None,
         pending_record: None,
         editor_was_visible: false,
+        launcher: None,
+        launcher_was_visible: false,
         deferred: Vec::new(),
     };
-    let class = WindowClass::register::<App>(MAIN_CLASS, IDC_ARROW, app_icon(), HBRUSH::default());
+    let class = WindowClass::register::<App>(&main_class(), IDC_ARROW, app_icon(), HBRUSH::default());
     let hwnd = class.create(app, "Sniper", WINDOW_EX_STYLE::default(), WS_OVERLAPPED, 0, 0, 0, 0, None)?;
     if let Some(delay) = startup_delay {
         unsafe {
             let _ = PostMessageW(Some(hwnd), WM_APP_CAPTURE, WPARAM(delay as usize), LPARAM(0));
+        }
+    } else if show_window {
+        unsafe {
+            let _ = PostMessageW(Some(hwnd), WM_APP_SHOW_LAUNCHER, WPARAM(0), LPARAM(0));
         }
     }
     Ok(run_message_loop())
@@ -165,12 +199,7 @@ impl App {
         if self.overlay.is_some() || self.countdown.is_some() || self.recorder.is_some() {
             return;
         }
-        self.editor_was_visible = self.editor.is_some_and(|e| unsafe { IsWindowVisible(e) }.as_bool());
-        if let Some(e) = self.editor {
-            unsafe {
-                let _ = ShowWindow(e, SW_HIDE);
-            }
-        }
+        self.hide_windows();
         if delay > 0 {
             self.remaining = delay;
             self.countdown = show_countdown(delay).ok();
@@ -201,12 +230,7 @@ impl App {
         if self.overlay.is_some() || self.countdown.is_some() || self.recorder.is_some() {
             return;
         }
-        self.editor_was_visible = self.editor.is_some_and(|e| unsafe { IsWindowVisible(e) }.as_bool());
-        if let Some(e) = self.editor {
-            unsafe {
-                let _ = ShowWindow(e, SW_HIDE);
-            }
-        }
+        self.hide_windows();
         let block = self.shared.borrow().settings.mosaic_block;
         match capture::capture_virtual_screen().and_then(|cap| show_overlay(cap, hwnd, block, OverlayMode::Record)) {
             Ok(h) => self.overlay = Some(h),
@@ -226,7 +250,10 @@ impl App {
         };
         let path = std::env::temp_dir().join(format!("Sniper_rec_{}.mp4", local_stamp())).display().to_string();
         match Recorder::start(rect, path, RecordOptions { fps, max_secs, cursor }, hwnd) {
-            Ok(r) => self.recorder = Some(r),
+            Ok(r) => {
+                self.recorder = Some(r);
+                self.notify_launcher();
+            }
             Err(e) => {
                 message_box(&format!("録画を開始できませんでした: {e}"), "Sniper");
                 self.restore_editor();
@@ -244,10 +271,9 @@ impl App {
     fn recording_done(&mut self, hwnd: HWND) {
         let Some(rec) = self.recorder.take() else { return };
         let result = rec.finish();
+        self.notify_launcher();
         self.restore_editor();
-        if self.editor.is_none() {
-            release_graphics();
-        }
+        self.release_when_idle();
         let save_dir = self.shared.borrow().settings.save_dir.clone();
         self.deferred.push(Deferred::Run(Box::new(move |_| match result {
             Ok(res) => {
@@ -268,15 +294,75 @@ impl App {
         })));
     }
 
-    fn restore_editor(&mut self) {
+    /// Hide the editor and the launcher before a capture / recording starts, remembering which
+    /// of them were visible so `restore_editor` can bring them back.
+    fn hide_windows(&mut self) {
+        let visible = |w: Option<HWND>| w.is_some_and(|h| unsafe { IsWindowVisible(h) }.as_bool());
+        self.editor_was_visible = visible(self.editor);
+        self.launcher_was_visible = visible(self.launcher);
+        for w in [self.editor, self.launcher].into_iter().flatten() {
+            unsafe {
+                let _ = ShowWindow(w, SW_HIDE);
+            }
+        }
+    }
 
+    /// Bring back whatever `hide_windows` hid (after a cancel or a finished recording).
+    fn restore_editor(&mut self) {
+        if self.launcher_was_visible
+            && let Some(l) = self.launcher
+        {
+            unsafe {
+                let _ = ShowWindow(l, SW_SHOW);
+                let _ = SetForegroundWindow(l);
+            }
+        }
         if self.editor_was_visible
-            && let Some(e) = self.editor {
-                unsafe {
-                    let _ = ShowWindow(e, SW_SHOW);
-                    let _ = SetForegroundWindow(e);
+            && let Some(e) = self.editor
+        {
+            unsafe {
+                let _ = ShowWindow(e, SW_SHOW);
+                let _ = SetForegroundWindow(e);
+            }
+        }
+    }
+
+    /// Show the launcher window, creating it on first use.
+    fn show_launcher(&mut self, hwnd: HWND) {
+        if self.launcher.is_none() {
+            match launcher::create(self.shared.clone(), hwnd) {
+                Ok(l) => self.launcher = Some(l),
+                Err(e) => {
+                    message_box(&format!("ウィンドウを開けませんでした: {e}"), "Sniper");
+                    return;
                 }
             }
+        }
+        self.notify_launcher();
+        if let Some(l) = self.launcher {
+            unsafe {
+                let _ = ShowWindow(l, if IsIconic(l).as_bool() { SW_RESTORE } else { SW_SHOW });
+                let _ = SetForegroundWindow(l);
+            }
+        }
+    }
+
+    /// Free the graphics stack once nothing on screen needs it. The launcher counts while visible:
+    /// it keeps DirectWrite formats that die with the factory.
+    fn release_when_idle(&self) {
+        let launcher_visible = self.launcher.is_some_and(|l| unsafe { IsWindowVisible(l) }.as_bool());
+        if self.editor.is_none() && self.overlay.is_none() && self.countdown.is_none() && self.recorder.is_none() && !launcher_visible {
+            release_graphics();
+        }
+    }
+
+    /// Tell the launcher whether a recording is running so its button reads 開始 / 停止.
+    fn notify_launcher(&self) {
+        if let Some(l) = self.launcher {
+            unsafe {
+                let _ = PostMessageW(Some(l), WM_APP_LAUNCHER_STATE, WPARAM(self.recorder.is_some() as usize), LPARAM(0));
+            }
+        }
     }
 
     fn open_editor(&mut self, hwnd: HWND) {
@@ -312,6 +398,8 @@ impl App {
         let recording = self.recorder.is_some();
         self.deferred.push(Deferred::Run(Box::new(move |hwnd| unsafe {
             let Ok(menu) = CreatePopupMenu() else { return };
+            let _ = AppendMenuW(menu, MF_STRING, CMD_SHOW_WINDOW, w!("ウィンドウを表示"));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             if recording {
                 let _ = AppendMenuW(menu, MF_STRING, CMD_RECORD_STOP, w!("録画を停止"));
             } else {
@@ -363,7 +451,7 @@ impl Window for App {
                 if let Some(hk) = self.record_hotkey {
                     let _ = unsafe { RegisterHotKey(Some(hwnd), HOTKEY_RECORD_ID, hk.mods, hk.vk) };
                 }
-                if registered.is_none() {
+                if registered.is_none() && instance().is_none() {
                     let text = format!(
                         "ホットキー「{hk_text}」を登録できませんでした。\n他のアプリが使用中か、書式が不正です。\n設定ファイル: {}",
                         Settings::path().map(|p| p.display().to_string()).unwrap_or_default()
@@ -386,8 +474,8 @@ impl Window for App {
                             let _ = move_file(&res.path, &dest.display().to_string());
                         }
                     }
-                    if let Some(e) = self.editor.take() {
-                        let _ = DestroyWindow(e);
+                    for w in [self.editor.take(), self.launcher.take()].into_iter().flatten() {
+                        let _ = DestroyWindow(w);
                     }
                     PostQuitMessage(0);
                 }
@@ -418,6 +506,14 @@ impl Window for App {
             }
             WM_APP_RECORD_STOP => {
                 self.stop_record();
+                Some(LRESULT(0))
+            }
+            WM_APP_SHOW_LAUNCHER => {
+                self.show_launcher(hwnd);
+                Some(LRESULT(0))
+            }
+            WM_APP_LAUNCHER_HIDDEN => {
+                self.release_when_idle();
                 Some(LRESULT(0))
             }
             WM_APP_RECORD_DONE => {
@@ -472,22 +568,17 @@ impl Window for App {
             WM_APP_CANCELLED => {
                 self.overlay = None;
                 self.restore_editor();
-                if self.editor.is_none() {
-                    release_graphics();
-                }
+                self.release_when_idle();
                 Some(LRESULT(0))
             }
             WM_APP_EDITOR_CLOSED => {
                 self.editor = None;
-                release_graphics();
+                self.release_when_idle();
                 Some(LRESULT(0))
             }
             WM_APP_TRAY => {
                 match loword(lp.0 as usize) as u32 {
-                    WM_LBUTTONUP => {
-                        let delay = self.shared.borrow().settings.default_delay;
-                        self.start_capture(hwnd, delay);
-                    }
+                    WM_LBUTTONUP => self.show_launcher(hwnd),
                     WM_RBUTTONUP | WM_CONTEXTMENU => self.show_tray_menu(),
                     _ => {}
                 }
@@ -501,6 +592,7 @@ impl Window for App {
                     CMD_CAPTURE_5 => self.start_capture(hwnd, 5),
                     CMD_RECORD => self.start_record(hwnd),
                     CMD_RECORD_STOP => self.stop_record(),
+                    CMD_SHOW_WINDOW => self.show_launcher(hwnd),
                     CMD_OPEN_EDITOR => self.open_editor(hwnd),
                     CMD_SETTINGS => {
                         if let Some(p) = Settings::path() {

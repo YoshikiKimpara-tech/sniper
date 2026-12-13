@@ -35,7 +35,7 @@ function Shot($h, $name) {
   "shot $name rect $($r.L),$($r.T) $($r.R - $r.L)x$($r.B - $r.T)"
 }
 
-$p = Start-Process -FilePath $Exe -ArgumentList "--capture" -PassThru
+$p = Start-Process -FilePath $Exe -ArgumentList "--instance","smoke","--capture" -PassThru
 "started pid $($p.Id)"
 $ov = Wait-Window "SniperOverlay" 5
 "overlay: $ov"

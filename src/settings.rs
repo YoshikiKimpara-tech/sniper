@@ -15,6 +15,7 @@ pub struct Settings {
     pub record_fps: u32,
     pub record_max_sec: u32,
     pub record_cursor: bool,
+    pub show_window: bool,
 }
 
 impl Default for Settings {
@@ -29,6 +30,7 @@ impl Default for Settings {
             record_fps: 30,
             record_max_sec: 600,
             record_cursor: true,
+            show_window: true,
         }
     }
 }
@@ -52,6 +54,8 @@ record_fps = 30
 record_max_sec = 600
 # record_cursor: include the mouse cursor in recordings (1 / 0)
 record_cursor = 1
+# show_window: show the Sniper window at start-up (0 = start in the tray only)
+show_window = 1
 ";
 
 impl Settings {
@@ -100,11 +104,16 @@ impl Settings {
                 }
                 "record_fps" => self.record_fps = v.parse::<u32>().unwrap_or(30).clamp(5, 60),
                 "record_max_sec" => self.record_max_sec = v.parse::<u32>().unwrap_or(600).clamp(5, 7200),
-                "record_cursor" => self.record_cursor = !matches!(v.to_ascii_lowercase().as_str(), "0" | "false" | "no" | "off"),
+                "record_cursor" => self.record_cursor = truthy(v),
+                "show_window" => self.show_window = truthy(v),
                 _ => {}
             }
         }
     }
+}
+
+fn truthy(v: &str) -> bool {
+    !matches!(v.to_ascii_lowercase().as_str(), "0" | "false" | "no" | "off")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,13 +181,14 @@ mod tests {
     #[test]
     fn applies_settings() {
         let mut s = Settings::default();
-        s.apply("hotkey = F9\n# c\ndefault_delay = 3\nhistory_size = 99\nsave_dir = \"C:\\x\"\nrecord_fps = 999\nrecord_cursor = off\n");
+        s.apply("hotkey = F9\n# c\ndefault_delay = 3\nhistory_size = 99\nsave_dir = \"C:\\x\"\nrecord_fps = 999\nrecord_cursor = off\nshow_window = 0\n");
         assert_eq!(s.hotkey, "F9");
         assert_eq!(s.default_delay, 3);
         assert_eq!(s.history_size, 20);
         assert_eq!(s.save_dir, "C:\\x");
         assert_eq!(s.record_fps, 60);
         assert!(!s.record_cursor);
+        assert!(!s.show_window);
         assert_eq!(s.record_hotkey, "Ctrl+Alt+R");
     }
 }

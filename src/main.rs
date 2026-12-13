@@ -9,6 +9,7 @@ mod editor;
 mod gfx;
 mod icon;
 mod image;
+mod launcher;
 mod overlay;
 mod record;
 mod render;
@@ -21,7 +22,7 @@ use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1D
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, DispatchMessageW, FindWindowW, MSG, PM_REMOVE, PeekMessageW, PostMessageW, TranslateMessage};
-use windows::core::{PCWSTR, w};
+use windows::core::PCWSTR;
 
 fn main() {
     unsafe {
@@ -31,10 +32,19 @@ fn main() {
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut startup_delay: Option<u32> = None;
+    let mut tray_only = false;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--capture" => startup_delay = Some(0),
+            "--tray" => tray_only = true,
+            "--instance" => {
+                // Debug aid: separate mutex / window class, no global hotkeys.
+                if let Some(name) = args.get(i + 1) {
+                    app::set_instance(name);
+                }
+                i += 1;
+            }
             "--delay" => {
                 startup_delay = args.get(i + 1).and_then(|v| v.parse().ok()).or(Some(0));
                 i += 1;
@@ -87,7 +97,7 @@ fn main() {
                 return;
             }
             "--help" | "-h" | "/?" => {
-                println!("sniper [--capture] [--delay SECONDS]\n  --capture        start a capture immediately\n  --delay N        start a capture after N seconds");
+                println!("sniper [--capture] [--delay SECONDS] [--tray]\n  --capture        start a capture immediately\n  --delay N        start a capture after N seconds\n  --tray           start in the tray without showing the window");
                 return;
             }
             _ => {}
@@ -97,16 +107,25 @@ fn main() {
 
     // Single instance: forward the request to the running instance.
     unsafe {
-        let _mutex = CreateMutexW(None, false, w!("Local\\Sniper.SingleInstance"));
+        let suffix = app::instance().map(|n| format!(".{n}")).unwrap_or_default();
+        let mutex_name = win::wide(&format!("Local\\Sniper.SingleInstance{suffix}"));
+        let _mutex = CreateMutexW(None, false, PCWSTR(mutex_name.as_ptr()));
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            let name = win::wide(app::MAIN_CLASS);
+            let name = win::wide(&app::main_class());
             if let Ok(existing) = FindWindowW(PCWSTR(name.as_ptr()), None) {
-                let delay = startup_delay.unwrap_or(0) as usize;
-                let _ = PostMessageW(Some(existing), app::WM_APP_CAPTURE, WPARAM(delay), LPARAM(0));
+                // A plain relaunch (taskbar / Start menu) just brings the window up.
+                match startup_delay {
+                    Some(delay) => {
+                        let _ = PostMessageW(Some(existing), app::WM_APP_CAPTURE, WPARAM(delay as usize), LPARAM(0));
+                    }
+                    None => {
+                        let _ = PostMessageW(Some(existing), app::WM_APP_SHOW_LAUNCHER, WPARAM(0), LPARAM(0));
+                    }
+                }
             }
             return;
         }
-        if let Err(e) = app::run(startup_delay) {
+        if let Err(e) = app::run(startup_delay, tray_only) {
             win::message_box(&format!("起動に失敗しました: {e}"), "Sniper");
         }
     }

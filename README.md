@@ -4,23 +4,27 @@ Windows 向けの軽量スクリーンキャプチャ＆注釈ツールです。
 画面の範囲を切り取り、手書き・枠線・矢印・モザイクを付けて、PNG 保存やクリップボードコピーができます。
 画面の範囲を MP4 で録画することもできます（音声なし）。
 
-- 単一 exe（約 250 KB）、ランタイム不要、インストール不要
+- 単一 exe（約 370 KB）、ランタイム不要、インストール不要。タスクバーにピン留めして Snipping Tool のように使えます
 - 常駐時のメモリは約 3 MB（ワーキングセット）。エディタを閉じると描画リソースをすべて解放します
 - 依存は Windows 標準 API（Win32 / Direct2D / DirectWrite / WIC）のみ
-- トレイ常駐、グローバルホットキー、遅延キャプチャ（3 秒 / 5 秒）
+- 小さなランチャーウィンドウ（新規キャプチャ / 録画 / 遅延）とトレイ常駐、グローバルホットキー
 - 直近 5 件のキャプチャを保持して、さかのぼってコピー・再編集
 - 範囲を指定した画面録画（H.264 MP4、OS 内蔵エンコーダ使用、追加ソフト不要）
 
 ## 使い方
 
+起動すると小さなウィンドウが開きます。「新規キャプチャ」「録画を開始」ボタンで始められ、閉じてもトレイに残るのでホットキーはそのまま使えます。もう一度開くにはタスクバー（ピン留め可）や Start メニューから起動し直すか、トレイアイコンを左クリックします。
+
 | 操作 | 方法 |
 |------|------|
-| キャプチャ開始 | `Ctrl+Alt+P`（設定で変更可）/ トレイアイコン左クリック / トレイメニュー |
-| 遅延キャプチャ | トレイメニューの「3 秒後」「5 秒後」、またはエディタの「遅延」ボタン（時計アイコン）。待機中は画面右下に目覚まし時計のカウントダウンが出ます |
+| ウィンドウを開く | タスクバーのアイコン / トレイアイコン左クリック / トレイメニューの「ウィンドウを表示」 |
+| タスクバーにピン留め | 起動中にタスクバーのアイコンを右クリック →「タスクバーにピン留めする」 |
+| キャプチャ開始 | ウィンドウの「新規キャプチャ」/ `Ctrl+Alt+P`（設定で変更可）/ トレイメニュー |
+| 遅延キャプチャ | ウィンドウの「遅延」で なし / 3 秒 / 5 秒 / 10 秒 を選んで「新規キャプチャ」。トレイメニューの「3 秒後」「5 秒後」やエディタの時計ボタンでも。待機中は画面右下に目覚まし時計のカウントダウンが出ます |
 | 範囲選択 | ドラッグ。`Esc` または右クリックでキャンセル |
 | 履歴 | エディタ下部のサムネイルをクリックで切り替え。トレイメニューの「履歴」から直接コピー |
-| 画面録画 | `Ctrl+Alt+R`（設定で変更可）またはトレイメニューの「画面を録画」→ ドラッグで範囲選択 |
-| 録画の停止 | 範囲の上に出るバーの「停止」ボタン、もう一度 `Ctrl+Alt+R`、またはトレイメニューの「録画を停止」。停止後に保存ダイアログが開きます |
+| 画面録画 | ウィンドウの「録画を開始」/ `Ctrl+Alt+R`（設定で変更可）/ トレイメニューの「画面を録画」→ ドラッグで範囲選択 |
+| 録画の停止 | 範囲の上に出るバーの「停止」ボタン、ウィンドウの「録画を停止」、もう一度 `Ctrl+Alt+R`、またはトレイメニューの「録画を停止」。停止後に保存ダイアログが開きます |
 
 ### エディタのショートカット
 
@@ -45,12 +49,13 @@ Windows 向けの軽量スクリーンキャプチャ＆注釈ツールです。
 ### コマンドライン
 
 ```
-sniper.exe              トレイに常駐
+sniper.exe              ウィンドウを開いてトレイに常駐
+sniper.exe --tray       ウィンドウを開かずトレイに常駐（スタートアップ登録向け）
 sniper.exe --capture    起動と同時にキャプチャ
 sniper.exe --delay 5    5 秒後にキャプチャ
 ```
 
-既に起動している場合は、2 回目の起動が常駐中のインスタンスにキャプチャ要求を転送します。
+既に起動している場合、2 回目の起動は常駐中のインスタンスに転送されます（引数なしならウィンドウを表示、`--capture` などならキャプチャ）。
 
 ## 設定
 
@@ -66,6 +71,7 @@ record_hotkey = Ctrl+Alt+R   # 録画の開始 / 停止
 record_fps = 30       # 録画のフレームレート（5〜60）
 record_max_sec = 600  # 自動停止までの秒数
 record_cursor = 1     # マウスカーソルを動画に含める（1 / 0）
+show_window = 1       # 起動時にウィンドウを開く（0 = トレイのみ）
 ```
 
 設定の変更は再起動後に反映されます。
@@ -87,6 +93,7 @@ cargo test                          # 単体テスト
 cargo clippy                        # 静的解析
 .\scripts\smoke.ps1 -Exe <exe> -Out <dir>   # UI スモークテスト（スクリーンショット出力）
 sniper.exe --make-icon assets\sniper.ico   # アプリアイコン（ハサミ）を再生成。build.rs が exe に埋め込む
+sniper.exe --instance test                 # 常駐中の Sniper と並行して起動（別クラス名・ホットキーなし。UI テスト用）
 ```
 
 ## 構成
@@ -96,7 +103,8 @@ build.rs        アイコンとバージョン情報の埋め込み（winresourc
 assets/sniper.ico  アプリアイコン
 src/
   main.rs       エントリ、CLI、単一インスタンス
-  app.rs        トレイ常駐、ホットキー、遅延タイマ、履歴
+  app.rs        トレイ常駐、ホットキー、遅延タイマ、履歴、録画の進行
+  launcher.rs   ランチャーウィンドウ（新規キャプチャ / 録画 / 遅延）
   capture.rs    BitBlt による全画面キャプチャ
   overlay.rs    範囲選択オーバーレイ（キャプチャ / 録画の範囲）
   record.rs     画面録画（GDI 取り込みスレッド、赤枠、停止バー）
@@ -123,8 +131,9 @@ MIT
 
 Sniper is a lightweight screen capture and annotation tool for Windows.
 Select a region of the screen, draw on it (pen, rectangle, ellipse, arrow, mosaic, stroke eraser),
-then save as PNG or copy to the clipboard. It lives in the tray, supports a global hotkey
-(`Ctrl+Alt+P` by default), delayed captures (3 s / 5 s) and keeps the last five captures for re-use.
+then save as PNG or copy to the clipboard. A small launcher window (pin it to the taskbar) starts
+captures and recordings; the app also lives in the tray with global hotkeys (`Ctrl+Alt+P` by default),
+delayed captures and keeps the last five captures for re-use.
 It can also record a screen region to an H.264 MP4 (`Ctrl+Alt+R`, no audio) using the encoder built into Windows.
 
 Single ~250 KB executable, no runtime, no installer. Built with Rust and the Win32 / Direct2D APIs only.
