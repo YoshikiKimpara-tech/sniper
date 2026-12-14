@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::{DWMWA_TRANSITIONS_FORCEDISABLED, DwmFlush, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -66,6 +67,8 @@ pub const WM_APP_LAUNCHER_HIDDEN: u32 = WM_APP + 9;
 const TIMER_COUNTDOWN: usize = 1;
 const TIMER_CAPTURE: usize = 2;
 const TIMER_RECORD_START: usize = 3;
+/// Delay between hiding our windows and freezing the screen.
+const HIDE_SETTLE_MS: u32 = 100;
 const HOTKEY_ID: i32 = 1;
 const HOTKEY_RECORD_ID: i32 = 2;
 const TRAY_ID: u32 = 1;
@@ -111,6 +114,8 @@ pub struct App {
     record_hotkey: Option<Hotkey>,
     recorder: Option<Recorder>,
     pending_record: Option<RECT>,
+    /// What the overlay started by `TIMER_CAPTURE` is for.
+    pending_mode: OverlayMode,
     editor_was_visible: bool,
     launcher: Option<HWND>,
     launcher_was_visible: bool,
@@ -149,6 +154,7 @@ pub fn run(startup_delay: Option<u32>, tray_only: bool) -> Result<i32> {
         record_hotkey,
         recorder: None,
         pending_record: None,
+        pending_mode: OverlayMode::Capture,
         editor_was_visible: false,
         launcher: None,
         launcher_was_visible: false,
@@ -200,6 +206,7 @@ impl App {
             return;
         }
         self.hide_windows();
+        self.pending_mode = OverlayMode::Capture;
         if delay > 0 {
             self.remaining = delay;
             self.countdown = show_countdown(delay).ok();
@@ -208,14 +215,18 @@ impl App {
             }
         } else {
             unsafe {
-                SetTimer(Some(hwnd), TIMER_CAPTURE, 80, None);
+                SetTimer(Some(hwnd), TIMER_CAPTURE, HIDE_SETTLE_MS, None);
             }
         }
     }
 
+    /// Freeze the screen and open the overlay for `pending_mode`. Runs from `TIMER_CAPTURE`, after
+    /// our own windows have been hidden, and waits for the compositor so they are not in the shot.
     fn do_capture(&mut self, hwnd: HWND) {
+        wait_for_compositor();
         let block = self.shared.borrow().settings.mosaic_block;
-        let result = capture::capture_virtual_screen().and_then(|cap| show_overlay(cap, hwnd, block, OverlayMode::Capture));
+        let mode = self.pending_mode;
+        let result = capture::capture_virtual_screen().and_then(|cap| show_overlay(cap, hwnd, block, mode));
         match result {
             Ok(h) => self.overlay = Some(h),
             Err(e) => {
@@ -231,13 +242,9 @@ impl App {
             return;
         }
         self.hide_windows();
-        let block = self.shared.borrow().settings.mosaic_block;
-        match capture::capture_virtual_screen().and_then(|cap| show_overlay(cap, hwnd, block, OverlayMode::Record)) {
-            Ok(h) => self.overlay = Some(h),
-            Err(e) => {
-                message_box(&format!("画面のキャプチャに失敗しました: {e}"), "Sniper");
-                self.restore_editor();
-            }
+        self.pending_mode = OverlayMode::Record;
+        unsafe {
+            SetTimer(Some(hwnd), TIMER_CAPTURE, HIDE_SETTLE_MS, None);
         }
     }
 
@@ -302,6 +309,10 @@ impl App {
         self.launcher_was_visible = visible(self.launcher);
         for w in [self.editor, self.launcher].into_iter().flatten() {
             unsafe {
+                // No fade-out: a half-transparent ghost of the window would otherwise end up
+                // in the screenshot taken right after.
+                let off = BOOL(1);
+                let _ = DwmSetWindowAttribute(w, DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const BOOL as *const _, std::mem::size_of::<BOOL>() as u32);
                 let _ = ShowWindow(w, SW_HIDE);
             }
         }
@@ -615,6 +626,18 @@ impl Window for App {
 }
 
 /// `YYYYMMDD_HHMMSS` in local time, for default file names.
+/// Block until the desktop compositor has presented two frames, so windows hidden just before
+/// are really gone from the screen that is about to be captured.
+fn wait_for_compositor() {
+    unsafe {
+        for _ in 0..2 {
+            if DwmFlush().is_err() {
+                break;
+            }
+        }
+    }
+}
+
 fn local_stamp() -> String {
     let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
     format!("{:04}{:02}{:02}_{:02}{:02}{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
