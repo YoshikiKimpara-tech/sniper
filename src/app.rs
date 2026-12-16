@@ -16,6 +16,7 @@ use windows::core::*;
 
 use crate::capture;
 use crate::gfx;
+use crate::install;
 use crate::countdown::{WM_APP_COUNTDOWN_SET, show_countdown};
 use crate::dialog;
 use crate::doc::Document;
@@ -78,8 +79,10 @@ const CMD_CAPTURE_5: usize = 1003;
 pub const CMD_RECORD: usize = 1004;
 pub const CMD_RECORD_STOP: usize = 1005;
 const CMD_SHOW_WINDOW: usize = 1006;
+const CMD_AUTOSTART: usize = 1007;
+const CMD_INSTALL: usize = 1008;
 pub const CMD_SETTINGS: usize = 1011;
-const CMD_EXIT: usize = 1099;
+pub const CMD_EXIT: usize = 1099;
 const CMD_HISTORY_BASE: usize = 1100;
 
 pub struct Shared {
@@ -371,6 +374,8 @@ impl App {
     fn show_tray_menu(&mut self) {
         let labels: Vec<String> = self.shared.borrow().history.iter().map(|d| d.label()).collect();
         let recording = self.recorder.is_some();
+        let autostart = install::autostart_enabled();
+        let installed = install::running_installed();
         self.deferred.push(Deferred::Run(Box::new(move |hwnd| unsafe {
             let Ok(menu) = CreatePopupMenu() else { return };
             let _ = AppendMenuW(menu, MF_STRING, CMD_SHOW_WINDOW, w!("ウィンドウを表示"));
@@ -397,6 +402,10 @@ impl App {
                 let _ = AppendMenuW(menu, MF_POPUP, sub.0 as usize, w!("履歴"));
             }
             let _ = AppendMenuW(menu, MF_STRING, CMD_SETTINGS, w!("設定ファイルを開く"));
+            let _ = AppendMenuW(menu, MF_STRING | if autostart { MF_CHECKED } else { MF_UNCHECKED }, CMD_AUTOSTART, w!("Windows 起動時に開始"));
+            if !installed {
+                let _ = AppendMenuW(menu, MF_STRING, CMD_INSTALL, w!("この PC にインストール..."));
+            }
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             let _ = AppendMenuW(menu, MF_STRING, CMD_EXIT, w!("終了"));
             let mut pt = POINT::default();
@@ -568,6 +577,20 @@ impl Window for App {
                             dialog::open_in_shell(&p.display().to_string());
                         }
                     }
+                    CMD_AUTOSTART => {
+                        if let Err(e) = install::set_autostart(!install::autostart_enabled()) {
+                            message_box(&format!("スタートアップの設定に失敗しました: {e}"), "Sniper");
+                        }
+                    }
+                    CMD_INSTALL => match install::install(false) {
+                        // Quit this copy, then main starts the installed one once the mutex is gone.
+                        Ok(dest) => {
+                            install::relaunch_after_exit(dest);
+                            install::info("インストールしました。スタートメニューの「Sniper」から起動できます。\nこの exe は削除して構いません。");
+                            self.deferred.push(Deferred::Close);
+                        }
+                        Err(e) => message_box(&format!("インストールに失敗しました: {e}"), "Sniper"),
+                    },
                     CMD_EXIT => self.deferred.push(Deferred::Close),
                     i if i >= CMD_HISTORY_BASE => self.copy_history(i - CMD_HISTORY_BASE, hwnd),
                     _ => {}

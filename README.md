@@ -4,12 +4,24 @@ Windows 向けの軽量スクリーンキャプチャ＆注釈ツールです。
 画面の範囲を切り取り、手書き・枠線・矢印・モザイクを付けて、PNG 保存やクリップボードコピーができます。
 画面の範囲を MP4 で録画することもできます（音声なし）。
 
-- 単一 exe（約 370 KB）、ランタイム不要、インストール不要。タスクバーにピン留めして Snipping Tool のように使えます
+- 単一 exe（約 470 KB）、ランタイム不要。ダウンロードした exe を起動すると自分をインストールし（管理者権限不要）、スタートメニューと「設定 > アプリ」に登録されます。タスクバーにピン留めして Snipping Tool のように使えます
 - 常駐時のメモリは約 3 MB（ワーキングセット）。エディタを閉じると描画リソースをすべて解放します
 - 依存は Windows 標準 API（Win32 / Direct2D / DirectWrite / WIC）のみ
 - Snipping Tool 風のウィンドウ 1 つに新規キャプチャ / 録画 / 遅延と注釈エディタをまとめ、トレイ常駐とグローバルホットキーも
 - 直近 5 件のキャプチャを保持して、さかのぼってコピー・再編集
 - 範囲を指定した画面録画（H.264 MP4、OS 内蔵エンコーダ使用、追加ソフト不要）
+
+## インストール
+
+1. [Releases](https://github.com/YoshikiKimpara-tech/sniper/releases) から `sniper.exe` をダウンロードして起動します
+2. 「Sniper をこの PC にインストールしますか？」で「はい」を選びます。`%LOCALAPPDATA%\Programs\Sniper` にコピーされ、スタートメニューの「Sniper」と Windows の「設定 > アプリ」に登録されて、インストールされた方が起動します
+3. ダウンロードした exe は削除して構いません。タスクバーのアイコンを右クリック →「タスクバーにピン留めする」で Snipping Tool のように使えます
+
+新しいバージョンに更新するときも同じです。ダウンロードした exe を起動して「はい」を選ぶと、常駐中の Sniper を終了して置き換えます。
+アンインストールは「設定 > アプリ > インストールされているアプリ」の Sniper から（設定ファイルは残ります）。
+トレイメニューの「Windows 起動時に開始」をオンにすると、サインイン時にトレイへ常駐します。
+
+インストールせずに使いたい場合は「いいえ」を選びます（次回からは聞きません。`sniper.exe --portable` でも同じ）。
 
 ## 使い方
 
@@ -53,6 +65,9 @@ sniper.exe              ウィンドウを開いてトレイに常駐
 sniper.exe --tray       ウィンドウを開かずトレイに常駐（スタートアップ登録向け）
 sniper.exe --capture    起動と同時にキャプチャ
 sniper.exe --delay 5    5 秒後にキャプチャ
+sniper.exe --install    確認なしでインストール（更新）して、インストールされた方を起動
+sniper.exe --uninstall  アンインストール（「設定 > アプリ」が呼ぶのもこれ）
+sniper.exe --portable   インストールを提案せずにこの場所から実行
 ```
 
 既に起動している場合、2 回目の起動は常駐中のインスタンスに転送されます（引数なしならウィンドウを表示、`--capture` などならキャプチャ）。
@@ -72,6 +87,7 @@ record_fps = 30       # 録画のフレームレート（5〜60）
 record_max_sec = 600  # 自動停止までの秒数
 record_cursor = 1     # マウスカーソルを動画に含める（1 / 0）
 show_window = 1       # 起動時にウィンドウを開く（0 = トレイのみ）
+install_prompt = 1    # インストール先以外から起動したときにインストールを提案（0 = しない）
 ```
 
 設定の変更は再起動後に反映されます。
@@ -104,6 +120,7 @@ assets/sniper.ico  アプリアイコン
 src/
   main.rs       エントリ、CLI、単一インスタンス
   app.rs        トレイ常駐、ホットキー、遅延タイマ、履歴、録画の進行
+  install.rs    自己インストール / アンインストール（%LOCALAPPDATA%\Programs、スタートメニュー、アプリ一覧、スタートアップ）
   capture.rs    BitBlt による全画面キャプチャ
   overlay.rs    範囲選択オーバーレイ（キャプチャ / 録画の範囲）
   record.rs     画面録画（GDI 取り込みスレッド、赤枠、停止バー）
@@ -135,7 +152,8 @@ captures and recordings and edits the result; the app also lives in the tray wit
 delayed captures and keeps the last five captures for re-use.
 It can also record a screen region to an H.264 MP4 (`Ctrl+Alt+R`, no audio) using the encoder built into Windows.
 
-Single ~370 KB executable, no runtime, no installer. Built with Rust and the Win32 / Direct2D APIs only.
+Single ~470 KB executable, no runtime. Run the downloaded exe and it offers to install itself
+per user (no admin rights): Start menu entry, Settings > Apps entry, optional start with Windows. Built with Rust and the Win32 / Direct2D APIs only.
 
 ```
 cargo build --release

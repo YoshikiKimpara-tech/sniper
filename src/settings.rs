@@ -16,6 +16,8 @@ pub struct Settings {
     pub record_max_sec: u32,
     pub record_cursor: bool,
     pub show_window: bool,
+    /// Offer to install when started from outside the install folder.
+    pub install_prompt: bool,
 }
 
 impl Default for Settings {
@@ -31,6 +33,7 @@ impl Default for Settings {
             record_max_sec: 600,
             record_cursor: true,
             show_window: true,
+            install_prompt: true,
         }
     }
 }
@@ -56,6 +59,8 @@ record_max_sec = 600
 record_cursor = 1
 # show_window: show the Sniper window at start-up (0 = start in the tray only)
 show_window = 1
+# install_prompt: offer to install when a copy outside the install folder is started (1 / 0)
+install_prompt = 1
 ";
 
 impl Settings {
@@ -77,6 +82,20 @@ impl Settings {
             }
         }
         s
+    }
+
+    /// Append `key = value` to the settings file (the last occurrence of a key wins).
+    pub fn append(key: &str, value: &str) {
+        let Some(path) = Self::path() else { return };
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let mut text = std::fs::read_to_string(&path).unwrap_or_default();
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(&format!("{key} = {value}\n"));
+        let _ = std::fs::write(&path, text);
     }
 
     pub fn apply(&mut self, text: &str) {
@@ -106,6 +125,7 @@ impl Settings {
                 "record_max_sec" => self.record_max_sec = v.parse::<u32>().unwrap_or(600).clamp(5, 7200),
                 "record_cursor" => self.record_cursor = truthy(v),
                 "show_window" => self.show_window = truthy(v),
+                "install_prompt" => self.install_prompt = truthy(v),
                 _ => {}
             }
         }
@@ -181,7 +201,7 @@ mod tests {
     #[test]
     fn applies_settings() {
         let mut s = Settings::default();
-        s.apply("hotkey = F9\n# c\ndefault_delay = 3\nhistory_size = 99\nsave_dir = \"C:\\x\"\nrecord_fps = 999\nrecord_cursor = off\nshow_window = 0\n");
+        s.apply("hotkey = F9\n# c\ndefault_delay = 3\nhistory_size = 99\nsave_dir = \"C:\\x\"\nrecord_fps = 999\nrecord_cursor = off\nshow_window = 0\ninstall_prompt = 0\n");
         assert_eq!(s.hotkey, "F9");
         assert_eq!(s.default_delay, 3);
         assert_eq!(s.history_size, 20);
@@ -189,6 +209,7 @@ mod tests {
         assert_eq!(s.record_fps, 60);
         assert!(!s.record_cursor);
         assert!(!s.show_window);
+        assert!(!s.install_prompt);
         assert_eq!(s.record_hotkey, "Ctrl+Alt+R");
     }
 }

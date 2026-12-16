@@ -9,6 +9,7 @@ mod editor;
 mod gfx;
 mod icon;
 mod image;
+mod install;
 mod overlay;
 mod record;
 mod render;
@@ -16,7 +17,7 @@ mod settings;
 mod video;
 mod win;
 
-use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
@@ -32,11 +33,21 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut startup_delay: Option<u32> = None;
     let mut tray_only = false;
+    let mut portable = false;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--capture" => startup_delay = Some(0),
             "--tray" => tray_only = true,
+            "--portable" => portable = true,
+            "--install" => {
+                install::install_and_launch();
+                return;
+            }
+            "--uninstall" => {
+                install::uninstall_interactive();
+                return;
+            }
             "--instance" => {
                 // Debug aid: separate mutex / window class, no global hotkeys.
                 if let Some(name) = args.get(i + 1) {
@@ -96,7 +107,7 @@ fn main() {
                 return;
             }
             "--help" | "-h" | "/?" => {
-                println!("sniper [--capture] [--delay SECONDS] [--tray]\n  --capture        start a capture immediately\n  --delay N        start a capture after N seconds\n  --tray           start in the tray without showing the window");
+                println!("sniper [--capture] [--delay SECONDS] [--tray] [--portable] [--install] [--uninstall]\n  --capture        start a capture immediately\n  --delay N        start a capture after N seconds\n  --tray           start in the tray without showing the window\n  --portable       run from here without offering to install\n  --install        install to %LOCALAPPDATA%\\Programs\\Sniper and start that copy\n  --uninstall      remove the installed copy, shortcut and registry entries");
                 return;
             }
             _ => {}
@@ -104,11 +115,23 @@ fn main() {
         i += 1;
     }
 
+    // A copy started from outside the install folder (e.g. Downloads) offers to install itself.
+    if app::instance().is_none() && !portable && !install::running_installed() && settings::Settings::load().install_prompt {
+        match install::offer() {
+            install::Choice::Install => {
+                install::install_and_launch();
+                return;
+            }
+            install::Choice::RunHere => settings::Settings::append("install_prompt", "0"),
+            install::Choice::Quit => return,
+        }
+    }
+
     // Single instance: forward the request to the running instance.
     unsafe {
         let suffix = app::instance().map(|n| format!(".{n}")).unwrap_or_default();
         let mutex_name = win::wide(&format!("Local\\Sniper.SingleInstance{suffix}"));
-        let _mutex = CreateMutexW(None, false, PCWSTR(mutex_name.as_ptr()));
+        let mutex = CreateMutexW(None, false, PCWSTR(mutex_name.as_ptr()));
         if GetLastError() == ERROR_ALREADY_EXISTS {
             let name = win::wide(&app::main_class());
             if let Ok(existing) = FindWindowW(PCWSTR(name.as_ptr()), None) {
@@ -127,6 +150,11 @@ fn main() {
         if let Err(e) = app::run(startup_delay, tray_only) {
             win::message_box(&format!("起動に失敗しました: {e}"), "Sniper");
         }
+        // Release the single-instance mutex before starting a freshly installed copy.
+        if let Ok(m) = mutex {
+            let _ = CloseHandle(m);
+        }
+        install::run_pending_relaunch();
     }
 }
 
