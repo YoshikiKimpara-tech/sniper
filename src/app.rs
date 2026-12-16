@@ -1,4 +1,4 @@
-//! Hidden main window: tray icon, global hotkeys, the launcher window, delayed capture
+//! Hidden main window: tray icon, global hotkeys, the editor window, delayed capture
 //! orchestration, screen recording and the capture history shared with the editor.
 
 use std::cell::RefCell;
@@ -20,7 +20,6 @@ use crate::countdown::{WM_APP_COUNTDOWN_SET, show_countdown};
 use crate::dialog;
 use crate::doc::Document;
 use crate::editor::{EditorPrefs, create_editor};
-use crate::launcher::{self, WM_APP_LAUNCHER_STATE};
 use crate::overlay::{OverlayMode, show_overlay};
 use crate::record::{RecordOptions, Recorder, WM_APP_RECORD_DONE, WM_APP_RECORD_STOP};
 use crate::render::flatten;
@@ -59,10 +58,10 @@ const WM_APP_TRAY: u32 = WM_APP + 5;
 pub const WM_APP_EDITOR_CLOSED: u32 = WM_APP + 6;
 /// lparam = `Box<RECT>` (screen pixels) chosen in the overlay for a recording.
 pub const WM_APP_RECORD_REGION: u32 = WM_APP + 7;
-/// Show (and raise) the launcher window; posted by a second instance started without arguments.
-pub const WM_APP_SHOW_LAUNCHER: u32 = WM_APP + 8;
-/// The launcher hid itself (close button / Esc).
-pub const WM_APP_LAUNCHER_HIDDEN: u32 = WM_APP + 9;
+/// Show (and raise) the editor window; posted by a second instance started without arguments.
+pub const WM_APP_SHOW_WINDOW: u32 = WM_APP + 8;
+/// Sent to the editor with wparam = 1 while a recording runs, so its record button reads 停止.
+pub const WM_APP_RECORD_STATE: u32 = WM_APP + 40;
 
 const TIMER_COUNTDOWN: usize = 1;
 const TIMER_CAPTURE: usize = 2;
@@ -79,7 +78,6 @@ const CMD_CAPTURE_5: usize = 1003;
 pub const CMD_RECORD: usize = 1004;
 pub const CMD_RECORD_STOP: usize = 1005;
 const CMD_SHOW_WINDOW: usize = 1006;
-pub const CMD_OPEN_EDITOR: usize = 1010;
 pub const CMD_SETTINGS: usize = 1011;
 const CMD_EXIT: usize = 1099;
 const CMD_HISTORY_BASE: usize = 1100;
@@ -117,8 +115,6 @@ pub struct App {
     /// What the overlay started by `TIMER_CAPTURE` is for.
     pending_mode: OverlayMode,
     editor_was_visible: bool,
-    launcher: Option<HWND>,
-    launcher_was_visible: bool,
     deferred: Vec<Deferred>,
 }
 
@@ -138,7 +134,7 @@ pub fn app_icon_small() -> HICON {
 }
 
 /// Run the application. `startup_delay` triggers a capture right after start; otherwise the
-/// launcher window is shown unless `tray_only` (or the `show_window` setting) says not to.
+/// editor window is shown unless `tray_only` (or the `show_window` setting) says not to.
 pub fn run(startup_delay: Option<u32>, tray_only: bool) -> Result<i32> {
     let settings = Settings::load();
     let show_window = settings.show_window && !tray_only && startup_delay.is_none();
@@ -156,8 +152,6 @@ pub fn run(startup_delay: Option<u32>, tray_only: bool) -> Result<i32> {
         pending_record: None,
         pending_mode: OverlayMode::Capture,
         editor_was_visible: false,
-        launcher: None,
-        launcher_was_visible: false,
         deferred: Vec::new(),
     };
     let class = WindowClass::register::<App>(&main_class(), IDC_ARROW, app_icon(), HBRUSH::default());
@@ -168,7 +162,7 @@ pub fn run(startup_delay: Option<u32>, tray_only: bool) -> Result<i32> {
         }
     } else if show_window {
         unsafe {
-            let _ = PostMessageW(Some(hwnd), WM_APP_SHOW_LAUNCHER, WPARAM(0), LPARAM(0));
+            let _ = PostMessageW(Some(hwnd), WM_APP_SHOW_WINDOW, WPARAM(0), LPARAM(0));
         }
     }
     Ok(run_message_loop())
@@ -259,7 +253,7 @@ impl App {
         match Recorder::start(rect, path, RecordOptions { fps, max_secs, cursor }, hwnd) {
             Ok(r) => {
                 self.recorder = Some(r);
-                self.notify_launcher();
+                self.notify_editor();
             }
             Err(e) => {
                 message_box(&format!("録画を開始できませんでした: {e}"), "Sniper");
@@ -278,7 +272,7 @@ impl App {
     fn recording_done(&mut self, hwnd: HWND) {
         let Some(rec) = self.recorder.take() else { return };
         let result = rec.finish();
-        self.notify_launcher();
+        self.notify_editor();
         self.restore_editor();
         self.release_when_idle();
         let save_dir = self.shared.borrow().settings.save_dir.clone();
@@ -301,13 +295,11 @@ impl App {
         })));
     }
 
-    /// Hide the editor and the launcher before a capture / recording starts, remembering which
-    /// of them were visible so `restore_editor` can bring them back.
+    /// Hide the editor before a capture / recording starts, remembering whether it was visible
+    /// so `restore_editor` can bring it back.
     fn hide_windows(&mut self) {
-        let visible = |w: Option<HWND>| w.is_some_and(|h| unsafe { IsWindowVisible(h) }.as_bool());
-        self.editor_was_visible = visible(self.editor);
-        self.launcher_was_visible = visible(self.launcher);
-        for w in [self.editor, self.launcher].into_iter().flatten() {
+        self.editor_was_visible = self.editor.is_some_and(|h| unsafe { IsWindowVisible(h) }.as_bool());
+        if let Some(w) = self.editor {
             unsafe {
                 // No fade-out: a half-transparent ghost of the window would otherwise end up
                 // in the screenshot taken right after.
@@ -318,16 +310,8 @@ impl App {
         }
     }
 
-    /// Bring back whatever `hide_windows` hid (after a cancel or a finished recording).
+    /// Bring the editor back if `hide_windows` hid it (after a cancel or a finished recording).
     fn restore_editor(&mut self) {
-        if self.launcher_was_visible
-            && let Some(l) = self.launcher
-        {
-            unsafe {
-                let _ = ShowWindow(l, SW_SHOW);
-                let _ = SetForegroundWindow(l);
-            }
-        }
         if self.editor_was_visible
             && let Some(e) = self.editor
         {
@@ -338,44 +322,23 @@ impl App {
         }
     }
 
-    /// Show the launcher window, creating it on first use.
-    fn show_launcher(&mut self, hwnd: HWND) {
-        if self.launcher.is_none() {
-            match launcher::create(self.shared.clone(), hwnd) {
-                Ok(l) => self.launcher = Some(l),
-                Err(e) => {
-                    message_box(&format!("ウィンドウを開けませんでした: {e}"), "Sniper");
-                    return;
-                }
-            }
-        }
-        self.notify_launcher();
-        if let Some(l) = self.launcher {
-            unsafe {
-                let _ = ShowWindow(l, if IsIconic(l).as_bool() { SW_RESTORE } else { SW_SHOW });
-                let _ = SetForegroundWindow(l);
-            }
-        }
-    }
-
-    /// Free the graphics stack once nothing on screen needs it. The launcher counts while visible:
-    /// it keeps DirectWrite formats that die with the factory.
+    /// Free the graphics stack once nothing on screen needs it.
     fn release_when_idle(&self) {
-        let launcher_visible = self.launcher.is_some_and(|l| unsafe { IsWindowVisible(l) }.as_bool());
-        if self.editor.is_none() && self.overlay.is_none() && self.countdown.is_none() && self.recorder.is_none() && !launcher_visible {
+        if self.editor.is_none() && self.overlay.is_none() && self.countdown.is_none() && self.recorder.is_none() {
             release_graphics();
         }
     }
 
-    /// Tell the launcher whether a recording is running so its button reads 開始 / 停止.
-    fn notify_launcher(&self) {
-        if let Some(l) = self.launcher {
+    /// Tell the editor whether a recording is running so its record button reads 録画 / 停止.
+    fn notify_editor(&self) {
+        if let Some(e) = self.editor {
             unsafe {
-                let _ = PostMessageW(Some(l), WM_APP_LAUNCHER_STATE, WPARAM(self.recorder.is_some() as usize), LPARAM(0));
+                let _ = PostMessageW(Some(e), WM_APP_RECORD_STATE, WPARAM(self.recorder.is_some() as usize), LPARAM(0));
             }
         }
     }
 
+    /// Show the editor window (the app's main window), creating it on first use.
     fn open_editor(&mut self, hwnd: HWND) {
         if self.editor.is_none() {
             match create_editor(self.shared.clone(), hwnd) {
@@ -386,10 +349,11 @@ impl App {
                 }
             }
         }
+        self.notify_editor();
         if let Some(e) = self.editor {
             unsafe {
                 let _ = PostMessageW(Some(e), WM_APP_DOC_CHANGED, WPARAM(0), LPARAM(0));
-                let _ = ShowWindow(e, SW_SHOW);
+                let _ = ShowWindow(e, if IsIconic(e).as_bool() { SW_RESTORE } else { SW_SHOW });
                 let _ = SetForegroundWindow(e);
             }
         }
@@ -432,7 +396,6 @@ impl App {
                 }
                 let _ = AppendMenuW(menu, MF_POPUP, sub.0 as usize, w!("履歴"));
             }
-            let _ = AppendMenuW(menu, MF_STRING, CMD_OPEN_EDITOR, w!("エディタを開く"));
             let _ = AppendMenuW(menu, MF_STRING, CMD_SETTINGS, w!("設定ファイルを開く"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             let _ = AppendMenuW(menu, MF_STRING, CMD_EXIT, w!("終了"));
@@ -485,7 +448,7 @@ impl Window for App {
                             let _ = move_file(&res.path, &dest.display().to_string());
                         }
                     }
-                    for w in [self.editor.take(), self.launcher.take()].into_iter().flatten() {
+                    for w in [self.editor.take()].into_iter().flatten() {
                         let _ = DestroyWindow(w);
                     }
                     PostQuitMessage(0);
@@ -519,12 +482,8 @@ impl Window for App {
                 self.stop_record();
                 Some(LRESULT(0))
             }
-            WM_APP_SHOW_LAUNCHER => {
-                self.show_launcher(hwnd);
-                Some(LRESULT(0))
-            }
-            WM_APP_LAUNCHER_HIDDEN => {
-                self.release_when_idle();
+            WM_APP_SHOW_WINDOW => {
+                self.open_editor(hwnd);
                 Some(LRESULT(0))
             }
             WM_APP_RECORD_DONE => {
@@ -589,7 +548,7 @@ impl Window for App {
             }
             WM_APP_TRAY => {
                 match loword(lp.0 as usize) as u32 {
-                    WM_LBUTTONUP => self.show_launcher(hwnd),
+                    WM_LBUTTONUP => self.open_editor(hwnd),
                     WM_RBUTTONUP | WM_CONTEXTMENU => self.show_tray_menu(),
                     _ => {}
                 }
@@ -603,8 +562,7 @@ impl Window for App {
                     CMD_CAPTURE_5 => self.start_capture(hwnd, 5),
                     CMD_RECORD => self.start_record(hwnd),
                     CMD_RECORD_STOP => self.stop_record(),
-                    CMD_SHOW_WINDOW => self.show_launcher(hwnd),
-                    CMD_OPEN_EDITOR => self.open_editor(hwnd),
+                    CMD_SHOW_WINDOW => self.open_editor(hwnd),
                     CMD_SETTINGS => {
                         if let Some(p) = Settings::path() {
                             dialog::open_in_shell(&p.display().to_string());

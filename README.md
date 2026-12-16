@@ -7,24 +7,24 @@ Windows 向けの軽量スクリーンキャプチャ＆注釈ツールです。
 - 単一 exe（約 370 KB）、ランタイム不要、インストール不要。タスクバーにピン留めして Snipping Tool のように使えます
 - 常駐時のメモリは約 3 MB（ワーキングセット）。エディタを閉じると描画リソースをすべて解放します
 - 依存は Windows 標準 API（Win32 / Direct2D / DirectWrite / WIC）のみ
-- 小さなランチャーウィンドウ（新規キャプチャ / 録画 / 遅延）とトレイ常駐、グローバルホットキー
+- Snipping Tool 風のウィンドウ 1 つに新規キャプチャ / 録画 / 遅延と注釈エディタをまとめ、トレイ常駐とグローバルホットキーも
 - 直近 5 件のキャプチャを保持して、さかのぼってコピー・再編集
 - 範囲を指定した画面録画（H.264 MP4、OS 内蔵エンコーダ使用、追加ソフト不要）
 
 ## 使い方
 
-起動すると小さなウィンドウが開きます。「新規キャプチャ」「録画を開始」ボタンで始められ、閉じてもトレイに残るのでホットキーはそのまま使えます。もう一度開くにはタスクバー（ピン留め可）や Start メニューから起動し直すか、トレイアイコンを左クリックします。
+起動するとウィンドウが開きます。「新規キャプチャ」「録画を開始」ボタンで始められ、撮ったものは同じウィンドウで注釈を付けて保存できます。閉じてもトレイに残るのでホットキーはそのまま使えます。もう一度開くにはタスクバー（ピン留め可）や Start メニューから起動し直すか、トレイアイコンを左クリックします。
 
 | 操作 | 方法 |
 |------|------|
 | ウィンドウを開く | タスクバーのアイコン / トレイアイコン左クリック / トレイメニューの「ウィンドウを表示」 |
 | タスクバーにピン留め | 起動中にタスクバーのアイコンを右クリック →「タスクバーにピン留めする」 |
 | キャプチャ開始 | ウィンドウの「新規キャプチャ」/ `Ctrl+Alt+P`（設定で変更可）/ トレイメニュー |
-| 遅延キャプチャ | ウィンドウの「遅延」で なし / 3 秒 / 5 秒 / 10 秒 を選んで「新規キャプチャ」。トレイメニューの「3 秒後」「5 秒後」やエディタの時計ボタンでも。待機中は画面右下に目覚まし時計のカウントダウンが出ます |
+| 遅延キャプチャ | ウィンドウの「遅延」から 3 秒 / 5 秒 / 10 秒後のキャプチャを選択。トレイメニューの「3 秒後」「5 秒後」でも。待機中は画面右下に目覚まし時計のカウントダウンが出ます |
 | 範囲選択 | ドラッグ。`Esc` または右クリックでキャンセル |
 | 履歴 | エディタ下部のサムネイルをクリックで切り替え。トレイメニューの「履歴」から直接コピー |
-| 画面録画 | ウィンドウの「録画を開始」/ `Ctrl+Alt+R`（設定で変更可）/ トレイメニューの「画面を録画」→ ドラッグで範囲選択 |
-| 録画の停止 | 範囲の上に出るバーの「停止」ボタン、ウィンドウの「録画を停止」、もう一度 `Ctrl+Alt+R`、またはトレイメニューの「録画を停止」。停止後に保存ダイアログが開きます |
+| 画面録画 | ウィンドウの「録画」/ `Ctrl+Alt+R`（設定で変更可）/ トレイメニューの「画面を録画」→ ドラッグで範囲選択 |
+| 録画の停止 | 範囲の上に出るバーの「停止」ボタン、ウィンドウの「停止」、もう一度 `Ctrl+Alt+R`、またはトレイメニューの「録画を停止」。停止後に保存ダイアログが開きます |
 
 ### エディタのショートカット
 
@@ -104,12 +104,11 @@ assets/sniper.ico  アプリアイコン
 src/
   main.rs       エントリ、CLI、単一インスタンス
   app.rs        トレイ常駐、ホットキー、遅延タイマ、履歴、録画の進行
-  launcher.rs   ランチャーウィンドウ（新規キャプチャ / 録画 / 遅延）
   capture.rs    BitBlt による全画面キャプチャ
   overlay.rs    範囲選択オーバーレイ（キャプチャ / 録画の範囲）
   record.rs     画面録画（GDI 取り込みスレッド、赤枠、停止バー）
   video.rs      Media Foundation による MP4 書き出し
-  editor.rs     注釈エディタ（ツールバー / キャンバス / 履歴帯）
+  editor.rs     メインウィンドウ（新規キャプチャ / 録画 / 遅延、注釈ツールバー、キャンバス、履歴帯）
   doc.rs        注釈モデル、ヒットテスト、Undo/Redo
   render.rs     Direct2D 描画と書き出し用の合成
   image.rs      画像処理、PNG エンコード/デコード、クリップボード
@@ -131,12 +130,12 @@ MIT
 
 Sniper is a lightweight screen capture and annotation tool for Windows.
 Select a region of the screen, draw on it (pen, rectangle, ellipse, arrow, mosaic, stroke eraser),
-then save as PNG or copy to the clipboard. A small launcher window (pin it to the taskbar) starts
-captures and recordings; the app also lives in the tray with global hotkeys (`Ctrl+Alt+P` by default),
+then save as PNG or copy to the clipboard. One Snipping-Tool-like window (pin it to the taskbar) starts
+captures and recordings and edits the result; the app also lives in the tray with global hotkeys (`Ctrl+Alt+P` by default),
 delayed captures and keeps the last five captures for re-use.
 It can also record a screen region to an H.264 MP4 (`Ctrl+Alt+R`, no audio) using the encoder built into Windows.
 
-Single ~250 KB executable, no runtime, no installer. Built with Rust and the Win32 / Direct2D APIs only.
+Single ~370 KB executable, no runtime, no installer. Built with Rust and the Win32 / Direct2D APIs only.
 
 ```
 cargo build --release

@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::{HBRUSH, InvalidateRect};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::Ime::{HIMC, ImmAssociateContext};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
@@ -123,10 +124,21 @@ impl WindowClass {
                 Some(ptr as *const _),
             )
         };
-        if r.is_err() {
-            unsafe { drop(Box::from_raw(ptr)) };
+        match r {
+            Ok(hwnd) => {
+                // None of our windows take text input. Without an IME context, focus moving to
+                // or from them does not flip the input mode, so Windows 11 does not flash its big
+                // A / あ indicator, which otherwise lands in the screenshot taken right after.
+                unsafe {
+                    let _ = ImmAssociateContext(hwnd, HIMC::default());
+                }
+                Ok(hwnd)
+            }
+            Err(e) => {
+                unsafe { drop(Box::from_raw(ptr)) };
+                Err(e)
+            }
         }
-        r
     }
 }
 

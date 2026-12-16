@@ -1,4 +1,5 @@
-//! Annotation editor window: toolbar, canvas and history strip, all drawn with Direct2D.
+//! Main window: capture / record buttons, annotation toolbar, canvas and history strip, all
+//! drawn with Direct2D. Without a capture it shows big start buttons like Snipping Tool.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -15,7 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 use windows_numerics::Matrix3x2;
 
-use crate::app::{Shared, WM_APP_CAPTURE, WM_APP_DOC_CHANGED, WM_APP_EDITOR_CLOSED};
+use crate::app::{CMD_RECORD, CMD_RECORD_STOP, Shared, WM_APP_CAPTURE, WM_APP_DOC_CHANGED, WM_APP_EDITOR_CLOSED, WM_APP_RECORD_STATE};
 use crate::dialog;
 use crate::doc::{self, Annotation, Kind, Pt, Tool};
 use crate::gfx::{self, Color, rect, v2};
@@ -41,6 +42,12 @@ const ACTIVE: Color = Color::rgb(41, 98, 170);
 const ICON: Color = Color::rgb(225, 225, 225);
 const MUTED: Color = Color::rgb(140, 140, 140);
 const ACCENT: Color = Color::rgb(77, 148, 255);
+const BUTTON: Color = Color::rgb(60, 60, 60);
+const BUTTON_HOVER: Color = Color::rgb(76, 76, 76);
+const ACTIVE_HOVER: Color = Color::rgb(56, 118, 196);
+const REC: Color = Color::rgb(229, 57, 53);
+const REC_ACTIVE: Color = Color::rgb(140, 44, 42);
+const REC_ACTIVE_HOVER: Color = Color::rgb(165, 52, 50);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum ButtonId {
@@ -52,6 +59,7 @@ enum ButtonId {
     Copy,
     Save,
     Capture,
+    Record,
     Delay,
 }
 
@@ -104,6 +112,10 @@ pub struct Editor {
     hover: Option<ButtonId>,
     view: View,
     buttons: Vec<(ButtonId, D2D_RECT_F)>,
+    /// Big start buttons shown on the canvas while there is no capture.
+    empty_buttons: Vec<(ButtonId, D2D_RECT_F)>,
+    /// A recording is running (the record button reads 停止).
+    recording: bool,
     history_rects: Vec<(u64, D2D_RECT_F)>,
     ui: f32,
     toast: Option<String>,
@@ -134,6 +146,8 @@ pub fn create_editor(shared: Rc<RefCell<Shared>>, main: HWND) -> Result<HWND> {
         hover: None,
         view: View::default(),
         buttons: Vec::new(),
+        empty_buttons: Vec::new(),
+        recording: false,
         history_rects: Vec::new(),
         ui,
         toast: None,
@@ -225,6 +239,10 @@ impl Editor {
             self.buttons.push((id, rect(*x, top, *x + width, top + bh)));
             *x += width + 2.0 * s;
         };
+        push(ButtonId::Capture, 72.0 * s, &mut x);
+        push(ButtonId::Record, 54.0 * s, &mut x);
+        push(ButtonId::Delay, 54.0 * s, &mut x);
+        x += 10.0 * s;
         for t in [Tool::Pen, Tool::Eraser, Tool::Rect, Tool::Ellipse, Tool::Arrow, Tool::Mosaic] {
             push(ButtonId::Tool(t), 54.0 * s, &mut x);
         }
@@ -242,8 +260,6 @@ impl Editor {
         x += 10.0 * s;
         push(ButtonId::Copy, 60.0 * s, &mut x);
         push(ButtonId::Save, 54.0 * s, &mut x);
-        push(ButtonId::Capture, 72.0 * s, &mut x);
-        push(ButtonId::Delay, 54.0 * s, &mut x);
         let _ = w;
     }
 
@@ -257,7 +273,7 @@ impl Editor {
     }
 
     fn button_at(&self, p: Pt) -> Option<ButtonId> {
-        self.buttons.iter().find(|(_, r)| contains(r, p)).map(|(id, _)| *id)
+        self.buttons.iter().chain(self.empty_buttons.iter()).find(|(_, r)| contains(r, p)).map(|(id, _)| *id)
     }
 
     fn color(&self) -> Color {
@@ -297,12 +313,17 @@ impl Editor {
             ButtonId::Capture => unsafe {
                 let _ = PostMessageW(Some(self.main), WM_APP_CAPTURE, WPARAM(0), LPARAM(0));
             },
+            ButtonId::Record => unsafe {
+                let cmd = if self.recording { CMD_RECORD_STOP } else { CMD_RECORD };
+                let _ = PostMessageW(Some(self.main), WM_COMMAND, WPARAM(cmd), LPARAM(0));
+            },
             ButtonId::Delay => {
                 let main = self.main;
                 self.deferred.push(Deferred::Run(Box::new(move |hwnd| unsafe {
                     let Ok(menu) = CreatePopupMenu() else { return };
                     let _ = AppendMenuW(menu, MF_STRING, 2, w!("3 秒後にキャプチャ"));
                     let _ = AppendMenuW(menu, MF_STRING, 3, w!("5 秒後にキャプチャ"));
+                    let _ = AppendMenuW(menu, MF_STRING, 4, w!("10 秒後にキャプチャ"));
                     let mut pt = POINT::default();
                     let _ = GetCursorPos(&mut pt);
                     let _ = SetForegroundWindow(hwnd);
@@ -311,6 +332,7 @@ impl Editor {
                     let delay = match cmd {
                         2 => 3,
                         3 => 5,
+                        4 => 10,
                         _ => return,
                     };
                     let _ = PostMessageW(Some(main), WM_APP_CAPTURE, WPARAM(delay), LPARAM(0));
@@ -500,12 +522,11 @@ impl Editor {
         let sh = shared.borrow();
         let doc = self.current.and_then(|id| sh.doc(id));
         let Some(doc) = doc else {
-            unsafe {
-                painter.brush.SetColor(&MUTED.d2d());
-                gfx::draw_text(rt, "キャプチャがありません。「キャプチャ」ボタンかホットキーで開始します。", &self.fmt_toast, rect(canvas.0, canvas.1, canvas.2, canvas.3), &painter.brush);
-            }
+            drop(sh);
+            self.paint_empty(rt, painter, canvas);
             return;
         };
+        self.empty_buttons.clear();
         if self.res.as_ref().is_none_or(|r| r.doc_id != doc.id) {
             self.res = doc.decode_base().ok().and_then(|img| DocResources::new(rt, doc, &img).ok());
         }
@@ -550,6 +571,82 @@ impl Editor {
         }
     }
 
+    /// No capture yet: big start buttons in the middle of the canvas, like Snipping Tool.
+    fn paint_empty(&mut self, rt: &ID2D1HwndRenderTarget, painter: &Painter, canvas: (f32, f32, f32, f32)) {
+        let s = self.ui;
+        let (hk, rhk) = {
+            let sh = self.shared.borrow();
+            (sh.settings.hotkey.clone(), sh.settings.record_hotkey.clone())
+        };
+        let (bw, bh, gap) = (190.0 * s, 56.0 * s, 14.0 * s);
+        let cx = (canvas.0 + canvas.2) / 2.0;
+        let cy = (canvas.1 + canvas.3) / 2.0 - 10.0 * s;
+        let cap = rect(cx - bw - gap / 2.0, cy - bh / 2.0, cx - gap / 2.0, cy + bh / 2.0);
+        let recb = rect(cx + gap / 2.0, cy - bh / 2.0, cx + gap / 2.0 + bw, cy + bh / 2.0);
+        self.empty_buttons.clear();
+        self.empty_buttons.push((ButtonId::Capture, cap));
+        self.empty_buttons.push((ButtonId::Record, recb));
+        let b = &painter.brush;
+        unsafe {
+            for (id, r) in &self.empty_buttons {
+                let hover = self.hover == Some(*id);
+                let fill = match id {
+                    ButtonId::Capture => if hover { ACTIVE_HOVER } else { ACTIVE },
+                    _ if self.recording => if hover { REC_ACTIVE_HOVER } else { REC_ACTIVE },
+                    _ => if hover { BUTTON_HOVER } else { BUTTON },
+                };
+                b.SetColor(&fill.d2d());
+                rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: *r, radiusX: 8.0 * s, radiusY: 8.0 * s }, b);
+                let my = (r.top + r.bottom) / 2.0;
+                b.SetColor(&ICON.d2d());
+                let text = match id {
+                    ButtonId::Capture => {
+                        self.icon_capture(rt, b, r.left + 30.0 * s, my);
+                        "新規キャプチャ"
+                    }
+                    _ => {
+                        self.icon_record(rt, b, r.left + 30.0 * s, my);
+                        if self.recording { "録画を停止" } else { "録画を開始" }
+                    }
+                };
+                gfx::draw_text(rt, text, &self.fmt_toast, rect(r.left + 44.0 * s, r.top, r.right, r.bottom), b);
+            }
+            b.SetColor(&MUTED.d2d());
+            let hint = format!("{hk} キャプチャ  /  {rhk} 録画      閉じてもトレイに常駐します");
+            gfx::draw_text(rt, &hint, &self.fmt_label, rect(canvas.0, cy + bh / 2.0 + 18.0 * s, canvas.2, cy + bh / 2.0 + 40.0 * s), b);
+        }
+    }
+
+    /// Viewfinder: four corners and a dot.
+    fn icon_capture(&self, rt: &ID2D1HwndRenderTarget, b: &ID2D1SolidColorBrush, cx: f32, cy: f32) {
+        let s = self.ui;
+        let (l, t, r, bt) = (cx - 9.0 * s, cy - 8.0 * s, cx + 9.0 * s, cy + 8.0 * s);
+        let k = 5.0 * s;
+        let wdt = 2.0 * s;
+        unsafe {
+            for (x, y, dx, dy) in [(l, t, 1.0, 1.0), (r, t, -1.0, 1.0), (l, bt, 1.0, -1.0), (r, bt, -1.0, -1.0)] {
+                rt.DrawLine(v2(x, y), v2(x + dx * k, y), b, wdt, None);
+                rt.DrawLine(v2(x, y), v2(x, y + dy * k), b, wdt, None);
+            }
+            rt.FillEllipse(&D2D1_ELLIPSE { point: v2(cx, cy), radiusX: 3.0 * s, radiusY: 3.0 * s }, b);
+        }
+    }
+
+    /// Red dot, or a white stop square while recording. Leaves the brush white.
+    fn icon_record(&self, rt: &ID2D1HwndRenderTarget, b: &ID2D1SolidColorBrush, cx: f32, cy: f32) {
+        let s = self.ui;
+        unsafe {
+            if self.recording {
+                let r = rect(cx - 6.5 * s, cy - 6.5 * s, cx + 6.5 * s, cy + 6.5 * s);
+                rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: 2.0 * s, radiusY: 2.0 * s }, b);
+            } else {
+                b.SetColor(&REC.d2d());
+                rt.FillEllipse(&D2D1_ELLIPSE { point: v2(cx, cy), radiusX: 7.0 * s, radiusY: 7.0 * s }, b);
+                b.SetColor(&ICON.d2d());
+            }
+        }
+    }
+
     fn paint_toolbar(&self, rt: &ID2D1HwndRenderTarget, painter: &Painter, w: f32) {
         let s = self.ui;
         let (can_undo, can_redo) = {
@@ -564,14 +661,23 @@ impl Editor {
             rt.FillRectangle(&rect(0.0, 0.0, w, self.toolbar_h()), &painter.brush);
             for (id, r) in &self.buttons {
                 let active = matches!(id, ButtonId::Tool(t) if *t == self.tool);
+                let rec_on = *id == ButtonId::Record && self.recording;
                 let enabled = match id {
                     ButtonId::Undo => can_undo,
                     ButtonId::Redo => can_redo,
                     _ => true,
                 };
-                if active || (self.hover == Some(*id) && enabled) {
+                if active || rec_on || (self.hover == Some(*id) && enabled) {
                     let rr = D2D1_ROUNDED_RECT { rect: *r, radiusX: 6.0 * s, radiusY: 6.0 * s };
-                    painter.brush.SetColor(&if active { ACTIVE } else { HOVER }.d2d());
+                    let hover = self.hover == Some(*id);
+                    let fill = if rec_on {
+                        if hover { REC_ACTIVE_HOVER } else { REC_ACTIVE }
+                    } else if active {
+                        ACTIVE
+                    } else {
+                        HOVER
+                    };
+                    painter.brush.SetColor(&fill.d2d());
                     rt.FillRoundedRectangle(&rr, &painter.brush);
                 }
                 let (cx, cy) = ((r.left + r.right) / 2.0, r.top + 18.0 * s);
@@ -680,15 +786,12 @@ impl Editor {
                     Some("保存")
                 }
                 ButtonId::Capture => {
-                    let (l, t, r, bt) = (cx - 9.0 * s, cy - 8.0 * s, cx + 9.0 * s, cy + 8.0 * s);
-                    let k = 5.0 * s;
-                    let wdt = 2.0 * s;
-                    for (x, y, dx, dy) in [(l, t, 1.0, 1.0), (r, t, -1.0, 1.0), (l, bt, 1.0, -1.0), (r, bt, -1.0, -1.0)] {
-                        rt.DrawLine(v2(x, y), v2(x + dx * k, y), b, wdt, None);
-                        rt.DrawLine(v2(x, y), v2(x, y + dy * k), b, wdt, None);
-                    }
-                    rt.FillEllipse(&D2D1_ELLIPSE { point: v2(cx, cy), radiusX: 3.0 * s, radiusY: 3.0 * s }, b);
-                    Some("キャプチャ")
+                    self.icon_capture(rt, b, cx, cy);
+                    Some("新規キャプチャ")
+                }
+                ButtonId::Record => {
+                    self.icon_record(rt, b, cx, cy);
+                    Some(if self.recording { "停止" } else { "録画" })
                 }
                 ButtonId::Delay => {
                     // Little alarm clock, matching the countdown window.
@@ -763,11 +866,14 @@ impl Editor {
                 VK_Y => self.on_button(hwnd, ButtonId::Redo),
                 VK_C => self.on_button(hwnd, ButtonId::Copy),
                 VK_S => self.on_button(hwnd, ButtonId::Save),
-                VK_N => unsafe {
-                    let _ = PostMessageW(Some(self.main), WM_APP_CAPTURE, WPARAM(0), LPARAM(0));
-                },
+                VK_N => self.on_button(hwnd, ButtonId::Capture),
+                VK_R => self.on_button(hwnd, ButtonId::Record),
                 _ => {}
             }
+            return;
+        }
+        if vk == VK_RETURN && self.current.is_none() {
+            self.on_button(hwnd, ButtonId::Capture);
             return;
         }
         let tool = match vk {
@@ -817,7 +923,7 @@ impl Window for Editor {
             WM_GETMINMAXINFO => {
                 let mmi = lp.0 as *mut MINMAXINFO;
                 unsafe {
-                    (*mmi).ptMinTrackSize = POINT { x: (1060.0 * self.ui) as i32, y: (520.0 * self.ui) as i32 };
+                    (*mmi).ptMinTrackSize = POINT { x: (1130.0 * self.ui) as i32, y: (520.0 * self.ui) as i32 };
                 }
                 Some(LRESULT(0))
             }
@@ -842,7 +948,9 @@ impl Window for Editor {
             }
             WM_SETCURSOR if loword(lp.0 as usize) as u32 == HTCLIENT => {
                 let on_canvas = self.mouse.is_some_and(|m| self.in_canvas(m)) && self.current.is_some();
+                let on_start_button = self.current.is_none() && self.hover.is_some();
                 let cursor = match self.tool {
+                    _ if on_start_button => unsafe { LoadCursorW(None, IDC_HAND).ok() },
                     _ if !on_canvas => unsafe { LoadCursorW(None, IDC_ARROW).ok() },
                     Tool::Pen => Some(self.pen_cursor()),
                     _ => unsafe { LoadCursorW(None, IDC_CROSS).ok() },
@@ -910,6 +1018,11 @@ impl Window for Editor {
             }
             WM_APP_EDITOR_TOAST => {
                 self.show_toast(hwnd, "保存しました");
+                Some(LRESULT(0))
+            }
+            WM_APP_RECORD_STATE => {
+                self.recording = wp.0 != 0;
+                invalidate(hwnd);
                 Some(LRESULT(0))
             }
             WM_APP_DOC_CHANGED => {

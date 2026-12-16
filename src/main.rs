@@ -9,7 +9,6 @@ mod editor;
 mod gfx;
 mod icon;
 mod image;
-mod launcher;
 mod overlay;
 mod record;
 mod render;
@@ -119,7 +118,7 @@ fn main() {
                         let _ = PostMessageW(Some(existing), app::WM_APP_CAPTURE, WPARAM(delay as usize), LPARAM(0));
                     }
                     None => {
-                        let _ = PostMessageW(Some(existing), app::WM_APP_SHOW_LAUNCHER, WPARAM(0), LPARAM(0));
+                        let _ = PostMessageW(Some(existing), app::WM_APP_SHOW_WINDOW, WPARAM(0), LPARAM(0));
                     }
                 }
             }
