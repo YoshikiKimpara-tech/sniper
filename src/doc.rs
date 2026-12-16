@@ -18,6 +18,7 @@ pub fn next_id() -> u64 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
     Pen,
+    Highlighter,
     Eraser,
     Rect,
     Ellipse,
@@ -28,6 +29,8 @@ pub enum Tool {
 #[derive(Clone, Debug)]
 pub enum Kind {
     Stroke(Vec<Pt>),
+    /// Wide translucent stroke with flat ends (the colour carries the alpha).
+    Highlight(Vec<Pt>),
     Rect(Pt, Pt),
     Ellipse(Pt, Pt),
     Arrow(Pt, Pt),
@@ -51,7 +54,7 @@ impl Annotation {
     /// True when the annotation has enough extent to be worth keeping.
     pub fn is_meaningful(&self) -> bool {
         match &self.kind {
-            Kind::Stroke(p) => !p.is_empty(),
+            Kind::Stroke(p) | Kind::Highlight(p) => !p.is_empty(),
             Kind::Rect(a, b) | Kind::Ellipse(a, b) | Kind::Mosaic(a, b, _) => (a.0 - b.0).abs() >= 2.0 || (a.1 - b.1).abs() >= 2.0,
             Kind::Arrow(a, b) => dist(*a, *b) >= 3.0,
         }
@@ -61,7 +64,7 @@ impl Annotation {
     pub fn hit(&self, p: Pt, radius: f32) -> bool {
         let tol = radius + self.width / 2.0;
         match &self.kind {
-            Kind::Stroke(pts) => polyline_distance(pts, p) <= tol,
+            Kind::Stroke(pts) | Kind::Highlight(pts) => polyline_distance(pts, p) <= tol,
             Kind::Arrow(a, b) => segment_distance(*a, *b, p) <= tol,
             Kind::Rect(a, b) => {
                 let (l, t, r, bt) = norm_rect(*a, *b);
@@ -250,6 +253,9 @@ mod tests {
         let stroke = Annotation::new(Kind::Stroke(vec![(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)]), red, 2.0);
         assert!(stroke.hit((10.0, 5.0), 1.0));
         assert!(!stroke.hit((20.0, 20.0), 1.0));
+        let hl = Annotation::new(Kind::Highlight(vec![(0.0, 0.0), (40.0, 0.0)]), red, 20.0);
+        assert!(hl.hit((20.0, 9.0), 0.0), "highlighter is hit anywhere across its width");
+        assert!(!hl.hit((20.0, 12.0), 0.0));
         let rect = Annotation::new(Kind::Rect((0.0, 0.0), (20.0, 20.0)), red, 2.0);
         assert!(rect.hit((20.0, 10.0), 1.0));
         assert!(!rect.hit((10.0, 10.0), 1.0), "rect interior must not hit");

@@ -35,6 +35,10 @@ const COLORS: [Color; 6] = [
     Color::rgb(255, 255, 255),
 ];
 const WIDTHS: [f32; 3] = [2.0, 5.0, 10.0];
+/// Highlighter marks are this much wider than the pen at the same width setting ...
+const HIGHLIGHT_SCALE: f32 = 3.0;
+/// ... and this translucent.
+const HIGHLIGHT_ALPHA: f32 = 0.45;
 const BG: Color = Color::rgb(43, 43, 43);
 const BAR: Color = Color::rgb(30, 30, 30);
 const HOVER: Color = Color::rgb(62, 62, 62);
@@ -243,7 +247,7 @@ impl Editor {
         push(ButtonId::Record, 54.0 * s, &mut x);
         push(ButtonId::Delay, 54.0 * s, &mut x);
         x += 10.0 * s;
-        for t in [Tool::Pen, Tool::Eraser, Tool::Rect, Tool::Ellipse, Tool::Arrow, Tool::Mosaic] {
+        for t in [Tool::Pen, Tool::Highlighter, Tool::Eraser, Tool::Rect, Tool::Ellipse, Tool::Arrow, Tool::Mosaic] {
             push(ButtonId::Tool(t), 54.0 * s, &mut x);
         }
         x += 10.0 * s;
@@ -401,6 +405,7 @@ impl Editor {
         let (color, width) = (self.color(), self.width());
         let drag = match self.tool {
             Tool::Pen => Drag::Draw(Annotation::new(Kind::Stroke(vec![ip]), color, width)),
+            Tool::Highlighter => Drag::Draw(Annotation::new(Kind::Highlight(vec![ip]), color.with_alpha(HIGHLIGHT_ALPHA), width * HIGHLIGHT_SCALE)),
             Tool::Rect => Drag::Draw(Annotation::new(Kind::Rect(ip, ip), color, width)),
             Tool::Ellipse => Drag::Draw(Annotation::new(Kind::Ellipse(ip, ip), color, width)),
             Tool::Arrow => Drag::Draw(Annotation::new(Kind::Arrow(ip, ip), color, width)),
@@ -432,7 +437,7 @@ impl Editor {
         }
         match &mut self.drag {
             Some(Drag::Draw(a)) => match &mut a.kind {
-                Kind::Stroke(pts) => {
+                Kind::Stroke(pts) | Kind::Highlight(pts) => {
                     if pts.last().is_none_or(|l| doc::dist(*l, ip) >= min_step) {
                         pts.push(ip);
                     }
@@ -484,7 +489,7 @@ impl Editor {
 
     fn paint(&mut self, hwnd: HWND) {
         let Some(rt) = self.ensure_target(hwnd) else { return };
-        let Some(painter) = self.painter.as_ref().map(|p| Painter { brush: p.brush.clone(), style: p.style.clone() }) else { return };
+        let Some(painter) = self.painter.clone() else { return };
         let (w, h) = client_size(hwnd);
         let (w, h) = (w as f32, h as f32);
         self.layout(w);
@@ -703,6 +708,14 @@ impl Editor {
                     rt.DrawLine(v2(cx - 7.0 * s, cy + 7.0 * s), v2(cx + 7.0 * s, cy - 7.0 * s), b, 3.5 * s, st);
                     Some("ペン")
                 }
+                ButtonId::Tool(Tool::Highlighter) => {
+                    // Translucent wide slash with flat ends, like the mark it makes.
+                    b.SetColor(&ICON.with_alpha(0.55).d2d());
+                    rt.DrawLine(v2(cx - 6.0 * s, cy + 6.0 * s), v2(cx + 6.0 * s, cy - 6.0 * s), b, 8.0 * s, &painter.flat);
+                    b.SetColor(&ICON.d2d());
+                    rt.DrawLine(v2(cx - 9.0 * s, cy + 9.0 * s), v2(cx - 6.0 * s, cy + 6.0 * s), b, 2.0 * s, st);
+                    Some("蛍光ペン")
+                }
                 ButtonId::Tool(Tool::Eraser) => {
                     rt.SetTransform(&rotate_about(-45.0, cx, cy));
                     let rr = D2D1_ROUNDED_RECT { rect: rect(cx - 9.0 * s, cy - 5.0 * s, cx + 9.0 * s, cy + 5.0 * s), radiusX: 2.0 * s, radiusY: 2.0 * s };
@@ -878,6 +891,7 @@ impl Editor {
         }
         let tool = match vk {
             VK_P => Some(Tool::Pen),
+            VK_H => Some(Tool::Highlighter),
             VK_E => Some(Tool::Eraser),
             VK_R => Some(Tool::Rect),
             VK_O => Some(Tool::Ellipse),
@@ -923,7 +937,7 @@ impl Window for Editor {
             WM_GETMINMAXINFO => {
                 let mmi = lp.0 as *mut MINMAXINFO;
                 unsafe {
-                    (*mmi).ptMinTrackSize = POINT { x: (1130.0 * self.ui) as i32, y: (520.0 * self.ui) as i32 };
+                    (*mmi).ptMinTrackSize = POINT { x: (1190.0 * self.ui) as i32, y: (520.0 * self.ui) as i32 };
                 }
                 Some(LRESULT(0))
             }

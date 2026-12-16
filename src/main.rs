@@ -198,6 +198,7 @@ fn selftest(out: String) {
             d.add(doc::Annotation::new(doc::Kind::Ellipse((450.0, 60.0), (700.0, 160.0)), gfx::Color::rgb(30, 136, 229), 4.0));
             d.add(doc::Annotation::new(doc::Kind::Arrow((100.0, 400.0), (300.0, 300.0)), gfx::Color::rgb(67, 160, 71), 5.0));
             d.add(doc::Annotation::new(doc::Kind::Mosaic((90.0, 300.0), (330.0, 420.0), d.block), red, 0.0));
+            d.add(doc::Annotation::new(doc::Kind::Highlight(vec![(420.0, 250.0), (560.0, 250.0), (700.0, 320.0)]), gfx::Color::rgb(255, 235, 59).with_alpha(0.45), 24.0));
             let t = std::time::Instant::now();
             match render::flatten(&d) {
                 Ok(img) => {

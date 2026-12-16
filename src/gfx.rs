@@ -187,6 +187,22 @@ pub fn solid_brush(rt: &ID2D1RenderTarget, c: Color) -> Result<ID2D1SolidColorBr
     unsafe { rt.CreateSolidColorBrush(&c.d2d(), None) }
 }
 
+/// Flat ends, round joins: a highlighter mark.
+pub fn flat_stroke_style() -> Result<ID2D1StrokeStyle> {
+    unsafe {
+        let props = D2D1_STROKE_STYLE_PROPERTIES {
+            startCap: D2D1_CAP_STYLE_FLAT,
+            endCap: D2D1_CAP_STYLE_FLAT,
+            dashCap: D2D1_CAP_STYLE_FLAT,
+            lineJoin: D2D1_LINE_JOIN_ROUND,
+            miterLimit: 10.0,
+            dashStyle: D2D1_DASH_STYLE_SOLID,
+            dashOffset: 0.0,
+        };
+        d2d().CreateStrokeStyle(&props, None)
+    }
+}
+
 pub fn round_stroke_style() -> Result<ID2D1StrokeStyle> {
     unsafe {
         let props = D2D1_STROKE_STYLE_PROPERTIES {

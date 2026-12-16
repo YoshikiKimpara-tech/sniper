@@ -38,14 +38,17 @@ impl DocResources {
     }
 }
 
+#[derive(Clone)]
 pub struct Painter {
     pub brush: ID2D1SolidColorBrush,
     pub style: ID2D1StrokeStyle,
+    /// Flat-capped style for highlighter marks.
+    pub flat: ID2D1StrokeStyle,
 }
 
 impl Painter {
     pub fn new(rt: &ID2D1RenderTarget) -> Result<Self> {
-        Ok(Painter { brush: gfx::solid_brush(rt, gfx::Color::rgb(0, 0, 0))?, style: gfx::round_stroke_style()? })
+        Ok(Painter { brush: gfx::solid_brush(rt, gfx::Color::rgb(0, 0, 0))?, style: gfx::round_stroke_style()?, flat: gfx::flat_stroke_style()? })
     }
 
     /// Draw the base image and all annotations in image coordinates
@@ -75,6 +78,16 @@ impl Painter {
                         rt.FillEllipse(&e, &self.brush);
                     } else if let Ok(geo) = gfx::polyline_geometry(pts) {
                         rt.DrawGeometry(&geo, &self.brush, a.width, &self.style);
+                    }
+                }
+                Kind::Highlight(pts) => {
+                    // One geometry per mark, so overlapping segments of the same stroke do not
+                    // stack their alpha.
+                    if pts.len() == 1 {
+                        let h = a.width / 2.0;
+                        rt.FillRectangle(&rect(pts[0].0 - h, pts[0].1 - h, pts[0].0 + h, pts[0].1 + h), &self.brush);
+                    } else if let Ok(geo) = gfx::polyline_geometry(pts) {
+                        rt.DrawGeometry(&geo, &self.brush, a.width, &self.flat);
                     }
                 }
                 Kind::Rect(p, q) => {

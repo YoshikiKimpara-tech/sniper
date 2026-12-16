@@ -30,7 +30,7 @@ Windows 向けの軽量スクリーンキャプチャ＆注釈ツールです。
 
 | キー | 機能 |
 |------|------|
-| `P` / `E` / `R` / `O` / `A` / `M` | ペン / 消しゴム / 矩形 / 楕円 / 矢印 / モザイク |
+| `P` / `H` / `E` / `R` / `O` / `A` / `M` | ペン / 蛍光ペン / 消しゴム / 矩形 / 楕円 / 矢印 / モザイク |
 | `1` 〜 `6` | 色の選択 |
 | `Ctrl+Z` / `Ctrl+Y` | 元に戻す / やり直す |
 | `Ctrl+C` | クリップボードにコピー |
@@ -129,7 +129,7 @@ MIT
 ## English
 
 Sniper is a lightweight screen capture and annotation tool for Windows.
-Select a region of the screen, draw on it (pen, rectangle, ellipse, arrow, mosaic, stroke eraser),
+Select a region of the screen, draw on it (pen, highlighter, rectangle, ellipse, arrow, mosaic, stroke eraser),
 then save as PNG or copy to the clipboard. One Snipping-Tool-like window (pin it to the taskbar) starts
 captures and recordings and edits the result; the app also lives in the tray with global hotkeys (`Ctrl+Alt+P` by default),
 delayed captures and keeps the last five captures for re-use.
