@@ -72,6 +72,7 @@ pub fn offer() -> Choice {
         "Sniper をこの PC に{verb}しますか？\n\n\
          インストール先: {dir}\n\
          スタートメニューに登録され、Windows の「設定 > アプリ」からアンインストールできます。\n\
+         サインイン時にトレイへ常駐します（トレイメニューの「Windows 起動時に開始」で変更できます）。\n\
          {verb}後は、ダウンロードした exe は削除して構いません。\n\n\
          「いいえ」を選ぶと、インストールせずにこのまま実行します（次回からは聞きません）。"
     );
@@ -107,6 +108,7 @@ pub fn install(stop_running: bool) -> Result<PathBuf, String> {
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let dir = install_dir().ok_or("LOCALAPPDATA が見つかりません")?;
     let dest = dir.join("sniper.exe");
+    let fresh = !dest.exists();
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     if !same_file(&me, &dest) {
         if stop_running {
@@ -131,8 +133,9 @@ pub fn install(stop_running: bool) -> Result<PathBuf, String> {
     }
     create_shortcut(&dest)?;
     register_uninstall(&dest)?;
-    if autostart_enabled() {
-        // Re-point the Run entry at the installed copy.
+    // A fresh install starts with Windows so the tray instance is there right after sign-in;
+    // an update keeps the user's choice (and re-points the Run entry at the installed copy).
+    if fresh || autostart_enabled() {
         set_autostart(true)?;
     }
     Ok(dest)

@@ -14,14 +14,17 @@ Windows 向けの軽量スクリーンキャプチャ＆注釈ツールです。
 ## インストール
 
 1. [Releases](https://github.com/YoshikiKimpara-tech/sniper/releases) から `sniper.exe` をダウンロードして起動します
-2. 「Sniper をこの PC にインストールしますか？」で「はい」を選びます。`%LOCALAPPDATA%\Programs\Sniper` にコピーされ、スタートメニューの「Sniper」と Windows の「設定 > アプリ」に登録されて、インストールされた方が起動します
+2. 「Sniper をこの PC にインストールしますか？」で「はい」を選びます。`%LOCALAPPDATA%\Programs\Sniper` にコピーされ、スタートメニューの「Sniper」と Windows の「設定 > アプリ」に登録されて、インストールされた方が起動します。サインイン時にトレイへ常駐するスタートアップ登録も行います
 3. ダウンロードした exe は削除して構いません。タスクバーのアイコンを右クリック →「タスクバーにピン留めする」で Snipping Tool のように使えます
 
 新しいバージョンに更新するときも同じです。ダウンロードした exe を起動して「はい」を選ぶと、常駐中の Sniper を終了して置き換えます。
 アンインストールは「設定 > アプリ > インストールされているアプリ」の Sniper から（設定ファイルは残ります）。
-トレイメニューの「Windows 起動時に開始」をオンにすると、サインイン時にトレイへ常駐します。
+サインイン時の常駐が不要なら、トレイメニューの「Windows 起動時に開始」をオフにします（更新時はこの設定を引き継ぎます）。
 
 インストールせずに使いたい場合は「いいえ」を選びます（次回からは聞きません。`sniper.exe --portable` でも同じ）。
+
+
+> **スマート アプリ コントロールについて**: この exe にはコード署名がないため、Windows 11 のスマート アプリ コントロールがオンの PC では起動がブロックされます。これはアプリ側で回避できない仕様です（署名のないアプリは一律にブロックされます）。使うには「Windows セキュリティ > アプリとブラウザー コントロール > スマート アプリ コントロール」をオフにする必要があります。一度オフにすると Windows を再インストールするまでオンに戻せないので、ご判断ください。
 
 ## 使い方
 
@@ -153,7 +156,8 @@ delayed captures and keeps the last five captures for re-use.
 It can also record a screen region to an H.264 MP4 (`Ctrl+Alt+R`, no audio) using the encoder built into Windows.
 
 Single ~470 KB executable, no runtime. Run the downloaded exe and it offers to install itself
-per user (no admin rights): Start menu entry, Settings > Apps entry, optional start with Windows. Built with Rust and the Win32 / Direct2D APIs only.
+per user (no admin rights): Start menu entry, Settings > Apps entry, starts with Windows (can be
+turned off from the tray menu). The exe is not code-signed, so Smart App Control blocks it. Built with Rust and the Win32 / Direct2D APIs only.
 
 ```
 cargo build --release
